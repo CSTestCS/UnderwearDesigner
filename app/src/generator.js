@@ -243,17 +243,20 @@ export function buildGeometry(p, uv) {
   const uJ = (xJ - CX) / HW;
   const taper = clamp((uv.strip[yJ - 6] - uv.strip[yJ + 24]) / 30, 0.08, 0.6);
 
-  // ---- rear end of the leg opening
+  // ---- rear end of the leg opening.  Like the Brazilian Briefs reference, the
+  // opening stops ~12px short of the butt seam, leaving a constant-width strip of
+  // fabric down the seam so the rear joins the crotch instead of tapering to a point.
+  const U_END = 1 - 12 / HW;
   let uE, yE, thE;
   if (r <= 0.5) {
     const t = r / 0.5;
-    uE = 1.0;
-    yE = uv.B(1) + 4;
-    thE = lerp(88, 42, t);
+    uE = U_END;
+    yE = uv.B(U_END) + 4;
+    thE = lerp(90, 42, t);
   } else {
     const t = (r - 0.5) / 0.5;
-    uE = 1.0;
-    yE = uv.B(1) + 4;
+    uE = U_END;
+    yE = uv.B(U_END) + 4;
     thE = lerp(42, 4, t);                         // full: runs along the island bottom
   }
 
@@ -303,7 +306,15 @@ export function buildGeometry(p, uv) {
   for (let k = 1; k < leg.length; k++) if (leg[k][0] < leg[k - 1][0]) leg[k][0] = leg[k - 1][0];
   // the fabric never extends past the hip island onto the legs (only lace does):
   // softly clamp the opening to the island bottom (+4px gutter)
-  for (const q of leg) if (q[0] > uJ + 0.02) q[1] = smin(q[1], uv.B(q[0]) + 4, 10);
+  // Behind the arch the opening keeps a minimum band of fabric above the island
+  // bottom, so the rear never tapers to a sliver where it meets the crotch.
+  const MIN_REAR = 15;
+  for (const q of leg) {
+    if (q[0] <= uJ + 0.02) continue;
+    const behind = clamp((q[0] - uP) / 0.06, 0, 1);         // fades in behind the apex
+    q[1] = smin(q[1], uv.B(q[0]) + 4 - MIN_REAR * behind, 10);
+  }
+  roundTurns(leg, uJ, uE, 55);
 
   const Hf = (u) => {
     if (u < uJ || u > uE) return Infinity;
@@ -377,6 +388,53 @@ export function buildGeometry(p, uv) {
   const legEdge = smoothPolyline(edge, 3);
 
   return { uJ, uE, uP, yJ, yE, yPeak, T, H, B, F, Hf, leg, legEdge, minBand };
+}
+
+/**
+ * Round turns of the leg opening that are tighter than radius R (px): a disc of
+ * radius R is rolled along the inside of the opening (morphological opening of the
+ * hole).  Curves already gentler than R are left exactly as they are.
+ */
+function roundTurns(leg, uJ, uE, R) {
+  const M = Math.max(2, Math.ceil((uE - uJ) * HW));
+  const H = new Float32Array(M + 1);
+  let k = 0;
+  for (let i = 0; i <= M; i++) {
+    const u = uJ + ((uE - uJ) * i) / M;
+    while (k < leg.length - 2 && leg[k + 1][0] < u) k++;
+    const [x0, y0] = leg[k], [x1, y1] = leg[k + 1];
+    H[i] = x1 > x0 ? lerp(y0, y1, clamp((u - x0) / (x1 - x0), 0, 1)) : Math.min(y0, y1);
+  }
+  const step = ((uE - uJ) * HW) / M;                 // px per sample
+  const r = Math.ceil(R / step);
+  const disc = Float32Array.from({ length: 2 * r + 1 }, (_, j) => {
+    const d = (j - r) * step;
+    return Math.sqrt(Math.max(0, R * R - d * d));
+  });
+  const yc = new Float32Array(M + 1);
+  for (let v = 0; v <= M; v++) {
+    let m = -Infinity;
+    for (let j = -r; j <= r; j++) {
+      const w = v + j;
+      if (w < 0 || w > M) continue;                  // past the ends: no constraint
+      m = Math.max(m, H[w] + disc[j + r]);
+    }
+    yc[v] = m;
+  }
+  const out = new Float32Array(M + 1);
+  for (let u = 0; u <= M; u++) {
+    let m = Infinity;
+    for (let j = -r; j <= r; j++) {
+      const v = u + j;
+      if (v < 0 || v > M) continue;
+      m = Math.min(m, yc[v] - disc[j + r]);
+    }
+    out[u] = Math.max(H[u], m);
+  }
+  out[0] = H[0];
+  out[M] = H[M];
+  leg.length = 0;
+  for (let i = 0; i <= M; i++) leg.push([uJ + ((uE - uJ) * i) / M, out[i]]);
 }
 
 function smoothPolyline(pts, r) {
@@ -767,12 +825,12 @@ export function renderDesign(p, colors, uv, canvas) {
       for (let i = 0; i <= Math.round(1.04 / DU); i++) half.push([xOf(i * DU), g.T[i]]);
       drawLace(lctx, half, -1, lace, laceColors, true);
     }
-    ctx.globalCompositeOperation = 'destination-over';
-    ctx.drawImage(_lace, 0, 0);
   }
+  ctx.globalCompositeOperation = 'destination-over';
+  ctx.drawImage(_lace, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
 
-  composeOutput(_ext, lace.on ? _lace : null, uv, canvas);
+  composeOutput(_ext, _lace, uv, canvas);
   return { canvas, geometry: g, virtual: _ext };
 }
 

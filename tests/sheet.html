@@ -32,7 +32,7 @@ window.runBra = async (seeds, overrides, cols=4) => {
   const island = toCanvas(await img('../assets/uv_island.png'));
   const allowed = toCanvas(await img('../assets/uv_allowed.png'));
   const uv = new UVLayout(island.getContext('2d').getImageData(0,0,2048,2048), allowed, null);
-  const cw=568, ch=250, R=[456,150,1136,500];
+  const cw=568, ch=550, R=[456,150,1136,1100];
   const sheet=document.createElement('canvas'); sheet.width=cols*cw; sheet.height=Math.ceil(seeds.length/cols)*ch;
   const sx=sheet.getContext('2d'); sx.fillStyle='#555'; sx.fillRect(0,0,sheet.width,sheet.height);
   const c=document.createElement('canvas');

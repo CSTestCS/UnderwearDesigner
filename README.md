@@ -36,6 +36,7 @@ Windows desktop app that procedurally designs new VRoid underwear-bottom texture
 | Cup width | narrow → wide |
 | Band width | thin underband → wide (T-shirt / sports) band |
 | Side / back height | band only → high sides and back |
+| Lower length | 0 = band only → 100 = camisole down the whole torso (never onto the legs) |
 | Straps | classic, racerback or strapless; width |
 | Trim / band colour / lace / faux seams | neckline & band trim, band and straps in the trim colour, rare lace, underwire and cup seams |
 

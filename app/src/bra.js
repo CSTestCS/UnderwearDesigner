@@ -20,7 +20,7 @@ const X0 = CX, X1 = 1620;                       // sampled range (past the seam 
 const SEAM = 1553;
 const NX = X1 - X0 + 1;
 
-export const BRA_SHAPE_KEYS = ['coverage', 'plunge', 'cupShape', 'cupWidth', 'band', 'sides'];
+export const BRA_SHAPE_KEYS = ['coverage', 'plunge', 'cupShape', 'cupWidth', 'band', 'sides', 'length'];
 export const BRA_RECT = { x: 456, y: 150, w: 1136, h: 500, scale: 4 };
 
 /** Random bra parameters.  `keep` holds values for locked controls. */
@@ -56,6 +56,8 @@ export function randomBra(seed, keep = {}) {
     },
     flavor: { peakX: rnd() },
   };
+  // lower length (camisole): usually 0; drawn last so older seeds keep their shape
+  p.length = rnd() < 0.82 ? 0 : rnd() ** 1.2;
   for (const k of Object.keys(keep)) if (keep[k] !== undefined) p[k] = structuredClone(keep[k]);
   return p;
 }
@@ -97,7 +99,7 @@ function blurSym(arr, r, passes) {
   }
 }
 
-export function buildBraGeometry(p) {
+export function buildBraGeometry(p, uv) {
   const strapless = p.straps.style === 'none';
   // strapless cups are lower and rounder (a tall point needs a strap to hold it)
   const round = strapless ? lerp(0.55, 1, p.cupShape) : clamp(p.cupShape, 0, 1);
@@ -144,7 +146,23 @@ export function buildBraGeometry(p) {
   blurSym(T, 3, 2);
   for (let i = 0; i < NX; i++) T[i] = Math.min(T[i], Top[i]);
 
-  return { T, Top, Bot, xP, yPeak, xS, yGore, yBack, bandW, racer, at: (arr, x) => at(arr, x) };
+  // ---- hem: the band bottom, lowered toward the bottom of the torso island by the
+  // "lower length" slider (100 = the whole torso, never onto the legs).  The crotch
+  // strip columns are excluded: there the torso ends at the hip line, not the strip tip.
+  const Hem = Float32Array.from(Bot);
+  const L = clamp(p.length || 0, 0, 1);
+  if (L > 0 && uv?.bottom) {
+    const xs = CX + 140;                         // clear of the crotch strip's flare
+    const low = new Float32Array(NX);
+    for (let i = 0; i < NX; i++) {
+      const x = Math.min(X0 + i, SEAM);
+      low[i] = Math.min(uv.bottom[x], uv.bottom[xs]) + 6;
+    }
+    blurSym(low, 12, 3);
+    for (let i = 0; i < NX; i++) Hem[i] = Math.max(Bot[i], lerp(Bot[i], low[i], L));
+  }
+
+  return { T, Top, Bot, Hem, xP, yPeak, xS, yGore, yBack, bandW, racer, at: (arr, x) => at(arr, x) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -222,7 +240,7 @@ export function renderBra(p, colors, uv, canvas) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
   ctx.clearRect(0, 0, TEX, TEX);
-  const g = buildBraGeometry(p);
+  const g = buildBraGeometry(p, uv);
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
@@ -230,8 +248,8 @@ export function renderBra(p, colors, uv, canvas) {
   ctx.fillStyle = css(colors.base);
   ctx.beginPath();
   curvePath(ctx, g.T);
-  for (let x = X1; x >= X0; x--) ctx.lineTo(x, g.Bot[x - X0]);
-  for (let x = X0; x <= X1; x++) ctx.lineTo(mirrorX(x), g.Bot[x - X0]);
+  for (let x = X1; x >= X0; x--) ctx.lineTo(x, g.Hem[x - X0]);
+  for (let x = X0; x <= X1; x++) ctx.lineTo(mirrorX(x), g.Hem[x - X0]);
   ctx.closePath();
   ctx.fill();
 
@@ -282,7 +300,7 @@ export function renderBra(p, colors, uv, canvas) {
     curvePath(ctx, g.T);
     ctx.stroke();
     ctx.beginPath();
-    curvePath(ctx, g.Bot);
+    curvePath(ctx, g.Hem);
     ctx.stroke();
   }
 
@@ -313,7 +331,7 @@ export function renderBra(p, colors, uv, canvas) {
     const lc = { lace: colors.lace || colors.accent, laceShade: colors.laceShade || colors.seam };
     const half = (arr) => { const pts = []; for (let x = X0; x <= SEAM + 12; x++) pts.push([x, arr[x - X0]]); return pts; };
     if (p.lace.neckline) drawLace(lctx, half(g.T), -1, p.lace, lc, true);
-    if (p.lace.band) drawLace(lctx, half(g.Bot), 1, p.lace, lc, true);
+    if (p.lace.band) drawLace(lctx, half(g.Hem), 1, p.lace, lc, true);
     ctx.globalCompositeOperation = 'destination-over';
     ctx.drawImage(_lace, 0, 0);
   }

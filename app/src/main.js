@@ -109,6 +109,7 @@ const BRA_SLIDERS = [
   { key: 'cupWidth', label: 'Cup width', lo: 'narrow', hi: 'wide' },
   { key: 'band', label: 'Band width', lo: 'thin', hi: 'wide' },
   { key: 'sides', label: 'Side / back height', lo: 'low', hi: 'high' },
+  { key: 'length', label: 'Lower length', lo: 'band only', hi: 'camisole' },
 ];
 
 const SLIDERS = [
