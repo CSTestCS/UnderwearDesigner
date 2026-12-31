@@ -1,9 +1,9 @@
 import { Viewer } from './viewer.js';
 import {
-  UVLayout, randomDesign, renderDesign, coverageMask, similarity, mulberry32, SHAPE_KEYS, MATCH_RECT,
+  UVLayout, randomDesign, renderDesign, coverageMask, similarity, mulberry32, SHAPE_KEYS, MATCH_RECT, LACE_STYLES,
 } from './generator.js';
 import {
-  randomBaseColor, accentFor, seamFor, randomSkinTone, rgbToHex, hexToRgb,
+  randomBaseColor, accentFor, seamFor, randomSkinTone, rgbToHex, hexToRgb, laceFor,
 } from './color.js';
 
 const $ = (s) => document.querySelector(s);
@@ -108,15 +108,16 @@ let uv, bra, viewers, refs = [], genCanvas, braTinted, skinBody, skinFace, skinB
 async function boot() {
   buildPanel();
   status('Loading model…');
-  const [vrmBuf, island, allowed, braImg, refList] = await Promise.all([
+  const [vrmBuf, island, allowed, braImg, refList, remap] = await Promise.all([
     fetchBuf(ASSETS + 'model.vrm'),
     loadBitmap(ASSETS + 'uv_island.png'),
     loadBitmap(ASSETS + 'uv_allowed.png'),
     loadBitmap(ASSETS + 'bra.png'),
     fetch('dist/references.json').then((r) => r.json()),
+    fetchBuf(ASSETS + 'leg_remap.bin'),
   ]);
   const islandC = toCanvas(island);
-  uv = new UVLayout(islandC.getContext('2d').getImageData(0, 0, 2048, 2048), toCanvas(allowed));
+  uv = new UVLayout(islandC.getContext('2d').getImageData(0, 0, 2048, 2048), toCanvas(allowed), remap);
   bra = braImg;
   genCanvas = canvas();
   braTinted = canvas();
@@ -181,7 +182,7 @@ function randomize() {
   const rnd = mulberry32(seed ^ 0x5bd1e995);
   if (!state.colorsLocked || !state.colors) {
     const base = randomBaseColor(rnd).rgb;
-    state.colors = { base, accent: accentFor(base, rnd), seam: seamFor(base) };
+    state.colors = { base, accent: accentFor(base, rnd), seam: seamFor(base), ...laceFor(base, rnd) };
   }
   if (!state.skinLocked || !state.skin) state.skin = randomSkinTone(rnd);
   syncPanel();
@@ -388,6 +389,51 @@ function buildPanel() {
     cfg: { label: 'Waistband thickness' }, get: () => state.design.waistband.width, set: (v) => (state.design.waistband.width = v), min: 6, max: 44, step: 0.5,
   }));
 
+  // outer trim (lace)
+  const lace = document.createElement('div');
+  lace.className = 'row';
+  const lh = document.createElement('div');
+  lh.className = 'row-head';
+  lh.appendChild(lockButton('lace', (on) => (on ? state.locks.add('lace') : state.locks.delete('lace'))));
+  const ll = document.createElement('label');
+  ll.className = 'check';
+  ll.innerHTML = '<input type="checkbox"> Outer trim (lace)';
+  const lcb = ll.querySelector('input');
+  lcb.addEventListener('change', () => { state.design.lace.on = lcb.checked; lace.classList.toggle('off', !lcb.checked); queueRegen(); });
+  lh.appendChild(ll);
+  lace.appendChild(lh);
+  const lsub = document.createElement('div');
+  lsub.className = 'row sub';
+  const sel = document.createElement('select');
+  LACE_STYLES.forEach((n, i) => sel.insertAdjacentHTML('beforeend', `<option value="${i}">${n}</option>`));
+  sel.addEventListener('change', () => { state.design.lace.style = +sel.value; queueRegen(); });
+  lsub.insertAdjacentHTML('beforeend', '<div class="row-head"><label>Style</label></div>');
+  lsub.appendChild(sel);
+  const where = document.createElement('div');
+  where.className = 'seam-grid flush';
+  for (const [k, label] of [['legs', 'Leg openings'], ['waist', 'Waist']]) {
+    const l = document.createElement('label');
+    l.className = 'check';
+    l.innerHTML = `<input type="checkbox"> ${label}`;
+    const cb = l.querySelector('input');
+    cb.addEventListener('change', () => { state.design.lace[k] = cb.checked; queueRegen(); });
+    syncers.push(() => (cb.checked = state.design.lace[k]));
+    where.appendChild(l);
+  }
+  lsub.appendChild(where);
+  lace.appendChild(lsub);
+  for (const [cfg, key, min, max, step, fmt] of [
+    [{ label: 'Lace depth' }, 'width', 6, 40, 0.5, (v) => `${v.toFixed(1)} px`],
+    [{ label: 'Pattern scale', lo: 'fine', hi: 'bold' }, 'scale', 0.5, 2, 0.01, (v) => `${v.toFixed(2)}×`],
+  ]) {
+    const r = sliderRow(cfg, () => state.design.lace[key], (v) => (state.design.lace[key] = v), min, max, step, fmt);
+    r.classList.add('sub');
+    lace.appendChild(r);
+    syncers.push(r._sync);
+  }
+  syncers.push(() => { lcb.checked = state.design.lace.on; lace.classList.toggle('off', !lcb.checked); sel.value = state.design.lace.style; });
+  det.appendChild(lace);
+
   // seams
   const seams = document.createElement('div');
   seams.className = 'row';
@@ -425,9 +471,13 @@ function buildPanel() {
   det.appendChild(seams);
 
   // colours
-  for (const [id, key] of [['#cBase', 'base'], ['#cAccent', 'accent'], ['#cSeam', 'seam']]) {
+  for (const [id, key] of [['#cBase', 'base'], ['#cAccent', 'accent'], ['#cSeam', 'seam'], ['#cLace', 'lace']]) {
     $(id).addEventListener('input', (e) => {
       state.colors[key] = hexToRgb(e.target.value);
+      if (key === 'lace') {
+        const v = state.colors.lace;
+        state.colors.laceShade = v.map((c) => Math.round(c * 0.8));
+      }
       if (key === 'base') {
         compose();
       }
@@ -438,7 +488,7 @@ function buildPanel() {
   $('#shuffleColors').addEventListener('click', () => {
     const rnd = mulberry32(newSeed());
     const base = randomBaseColor(rnd).rgb;
-    state.colors = { base, accent: accentFor(base, rnd), seam: seamFor(base) };
+    state.colors = { base, accent: accentFor(base, rnd), seam: seamFor(base), ...laceFor(base, rnd) };
     syncPanel();
     regenerate();
   });

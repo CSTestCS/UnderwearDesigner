@@ -4,6 +4,20 @@ const fs = require('fs/promises');
 const { pathToFileURL } = require('url');
 
 const ROOT = path.join(__dirname, '..');
+const fsSync = require('fs');
+
+// small persistent settings (remembers the last export folder)
+const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
+function readSettings() {
+  try { return JSON.parse(fsSync.readFileSync(settingsFile(), 'utf8')); } catch { return {}; }
+}
+function writeSettings(patch) {
+  const s = { ...readSettings(), ...patch };
+  try {
+    fsSync.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+    fsSync.writeFileSync(settingsFile(), JSON.stringify(s, null, 1));
+  } catch (e) { console.error('settings', e); }
+}
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
@@ -36,13 +50,16 @@ app.whenReady().then(() => {
 
   ipcMain.handle('save-png', async (event, { name, data }) => {
     const win = BrowserWindow.fromWebContents(event.sender);
+    let dir = readSettings().lastExportDir;
+    if (!dir || !fsSync.existsSync(dir)) dir = app.getPath('pictures');
     const { canceled, filePath } = await dialog.showSaveDialog(win, {
       title: 'Export underwear texture',
-      defaultPath: path.join(app.getPath('pictures'), name),
+      defaultPath: path.join(dir, name),
       filters: [{ name: 'PNG image', extensions: ['png'] }],
     });
     if (canceled || !filePath) return { saved: false };
     await fs.writeFile(filePath, Buffer.from(data));
+    writeSettings({ lastExportDir: path.dirname(filePath) });
     return { saved: true, filePath };
   });
 

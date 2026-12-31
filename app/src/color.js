@@ -137,3 +137,16 @@ export function randomSkinTone(rnd) {
   const jitter = () => (rnd() - 0.5) * 10;
   return a.map((v, k) => Math.round(clamp(lerp(v, b[k], f) + jitter(), 0, 255)));
 }
+
+/** Lace (outer trim) colour: ivory/white, black, a tint of the base, or the accent family. */
+export function laceFor(baseRgb, rnd) {
+  const { L, C, h } = rgbToOklch(baseRgb);
+  const r = rnd();
+  let lace;
+  if (r < 0.3) lace = oklchToRgb(lerp(0.94, 0.985, rnd()), lerp(0, 0.02, rnd()), lerp(70, 95, rnd()));   // ivory / white
+  else if (r < 0.45) lace = oklchToRgb(lerp(0.18, 0.26, rnd()), 0.01, h);                                // black
+  else if (r < 0.75) lace = oklchToRgb(clamp(L > 0.6 ? L - 0.12 : L + 0.14, 0.2, 0.95), C * 0.9, h);     // tonal
+  else lace = oklchToRgb(clamp(L > 0.55 ? L - 0.3 : L + 0.3, 0.2, 0.95), Math.max(0.05, C * 0.8), (h + 25) % 360);
+  const ll = rgbToOklch(lace);
+  return { lace, laceShade: oklchToRgb(Math.max(0.12, ll.L - 0.1), ll.C, ll.h) };
+}
