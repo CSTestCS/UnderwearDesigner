@@ -119,6 +119,8 @@ const SLIDERS = [
   { key: 'legShape', label: 'Leg opening shape', lo: 'flat', hi: 'high arch' },
   { key: 'legShift', label: 'Leg opening shift', lo: 'front', hi: 'back' },
   { key: 'straightness', label: 'Waistband straightness', lo: 'follows curve', hi: 'straight' },
+  { key: 'wrinkles', label: 'Wrinkles', lo: 'none', hi: 'heavy' },
+  { key: 'wrinkleOpacity', label: 'Wrinkle opacity', lo: 'blended', hi: 'strong' },
 ];
 
 let uv, viewers, refs = [], braRefs = [], genCanvas, braCanvas, skinBody, skinFace, skinBase, refTintCanvas, braRefTintCanvas;

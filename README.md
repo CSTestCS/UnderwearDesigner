@@ -21,6 +21,8 @@ Windows desktop app that procedurally designs new VRoid underwear-bottom texture
 | Leg opening shape | flat → extremely high arch |
 | Leg opening shift | arch apex toward the front ↔ back |
 | Waistband straightness | waist follows the leg curve (string styles) ↔ runs straight across |
+| Wrinkles | painted-on wear folds (gusset tension, rear fan, elastic gathers); never changes the cut |
+| Wrinkle opacity | blends the folds into the main colour → full strength |
 | Trim / Waistband | on/off + thickness; trim never runs along the butt seam |
 | Outer trim (lace) | Scallop, Floral, Picot, Ruffle, Eyelash or Zigzag lace sticking out of the leg openings and/or waist onto the skin; depth, pattern scale, colour |
 | Faux seams | front panel, gusset, rear panel, hip; position + thickness |

@@ -192,6 +192,9 @@ export function randomDesign(seed, keep = {}) {
   const r = rnd();
   if (r < 0.15) p.lace.legs = false;
   if (!p.lace.legs) p.lace.waist = true;
+  p.wrinkles = rnd() < 0.45 ? 0 : 0.15 + 0.6 * rnd();
+  p.wrinkleSeed = (rnd() * 2 ** 31) >>> 0;
+  p.wrinkleOpacity = 0.55 + 0.45 * rnd();
   for (const k of Object.keys(keep)) if (keep[k] !== undefined) p[k] = structuredClone(keep[k]);
   return p;
 }
@@ -567,6 +570,178 @@ export function seamCurves(g, s) {
   return curves;
 }
 
+/* ------------------------------------------------------------------ */
+/* Wrinkles (paint only: never changes the cut)                         */
+/* ------------------------------------------------------------------ */
+// Worn briefs fold where the fabric is pulled between anchor points and bunch where
+// elastic compresses it:
+//  - tension folds fanning up and out from the gusset toward the hip bones (front)
+//  - folds radiating from the bottom of the back seam over the buttocks, where the
+//    fabric is drawn into the cleft, plus soft sag folds above the lower rear edge
+//  - short gathers hanging from the waist elastic, mostly at the sides and back
+//  - small puckers along the leg elastic, strongest under the buttocks
+// Every fold has a fixed rank, so raising the slider only adds folds and deepens them.
+
+const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+
+function ribbon(ctx, P0, P1, P2, W, profile, fx) {
+  const n = 18, L = [], R = [];
+  for (let k = 0; k <= n; k++) {
+    const t = k / n, mt = 1 - t;
+    const x = mt * mt * P0[0] + 2 * mt * t * P1[0] + t * t * P2[0];
+    const y = mt * mt * P0[1] + 2 * mt * t * P1[1] + t * t * P2[1];
+    let dx = 2 * mt * (P1[0] - P0[0]) + 2 * t * (P2[0] - P1[0]);
+    let dy = 2 * mt * (P1[1] - P0[1]) + 2 * t * (P2[1] - P1[1]);
+    const d = Math.hypot(dx, dy) || 1;
+    dx /= d; dy /= d;
+    const w = (W * profile(t)) / 2;
+    L.push([x - dy * w, y + dx * w]);
+    R.push([x + dy * w, y - dx * w]);
+  }
+  ctx.beginPath();
+  L.forEach(([x, y], i) => (i ? ctx.lineTo(fx(x), y) : ctx.moveTo(fx(x), y)));
+  for (let i = R.length - 1; i >= 0; i--) ctx.lineTo(fx(R[i][0]), R[i][1]);
+  ctx.closePath();
+  ctx.fill();
+}
+
+const lens = (t) => Math.pow(Math.sin(Math.PI * t), 0.75);              // tapered both ends
+const hang = (t) => Math.pow(1 - t, 1.1) * Math.min(1, 0.35 + 4 * t);   // widest at the elastic
+
+function drawWrinkles(ctx, p, g, uv, colors, topInset, legInset) {
+  const amt = clamp(p.wrinkles, 0, 1);
+  const base = colors.base;
+  const luma = 0.3 * base[0] + 0.59 * base[1] + 0.11 * base[2];
+  const shade = mix(base, [0, 0, 0], luma < 70 ? 0.45 : 0.2);
+  const light = mix(base, [255, 255, 255], luma < 70 ? 0.16 : luma > 200 ? 0.5 : 0.22);
+  const waist = (u) => Tat(g, u);
+  const lower = (u) => {
+    const h = g.Hf(u);
+    if (isFinite(h)) return h;
+    return u < g.uJ ? uv.tipY : uv.B(u) + 4;
+  };
+  const inFabric = (u, y, m) => y > waist(u) + m + topInset && y < lower(u) - m;
+  // a fold drawn in (u, y): shade ribbon plus a thinner highlight on its upper side
+  const fold = (fx, A, C, Bp, W, prof, str) => {
+    const P0 = [xOf(A[0]), A[1]], P1 = [xOf(C[0]), C[1]], P2 = [xOf(Bp[0]), Bp[1]];
+    const dx = P2[0] - P0[0], dy = P2[1] - P0[1], d = Math.hypot(dx, dy) || 1;
+    let nx = -dy / d, ny = dx / d;
+    if (ny > 0) { nx = -nx; ny = -ny; }                     // light from above
+    const o = W * 0.95;
+    const sh = (q) => [q[0] + nx * o, q[1] + ny * o];
+    ctx.fillStyle = `rgba(${light[0]},${light[1]},${light[2]},${(0.75 * str).toFixed(3)})`;
+    ribbon(ctx, sh(P0), sh(P1), sh(P2), W * 0.55, prof, fx);
+    ctx.fillStyle = `rgba(${shade[0]},${shade[1]},${shade[2]},${str.toFixed(3)})`;
+    ribbon(ctx, P0, P1, P2, W, prof, fx);
+  };
+  // a fold is shown once the slider passes its rank, and fades in over 0.25
+  // opacity slider: 0 = wrinkles fully blended into the main colour, 1 = full strength
+  const op = clamp(p.wrinkleOpacity ?? 1, 0, 1);
+  const vis = (rank) => op * clamp((amt * 1.1 - rank) / 0.25, 0, 1);
+  const shrink = (A, Bp) => {
+    // pull the far end back until it sits inside the fabric
+    for (let k = 0; k < 12 && !inFabric(Bp[0], Bp[1], 6); k++) Bp = [lerp(A[0], Bp[0], 0.85), lerp(A[1], Bp[1], 0.85)];
+    return inFabric(Bp[0], Bp[1], 6) ? Bp : null;
+  };
+
+  for (const side of [1, -1]) {
+    const fx = side > 0 ? (x) => x : mirrorX;
+    const rnd = mulberry32((p.wrinkleSeed ^ (side > 0 ? 0x9e3779b9 : 0x7f4a7c15)) >>> 0);
+    const j = (a) => (rnd() * 2 - 1) * a;
+
+    // -- front: tension folds fanning from the gusset toward the hip bone
+    const yO = g.yJ - 6;
+    if (yO - waist(0) > 70) {
+      const uO = g.uJ * 0.55;
+      const n = 4;
+      for (let k = 0; k < n; k++) {
+        const rank = [0.05, 0.3, 0.55, 0.8][k] + j(0.05);
+        const s = vis(rank);
+        const t = (k + 0.5) / n;
+        const uEnd = lerp(g.uJ + 0.04, Math.max(g.uJ + 0.1, g.uP * 0.95), t) + j(0.03);
+        const room = lower(uEnd) - waist(uEnd);
+        let Bp = [uEnd, waist(uEnd) + topInset + room * lerp(0.2, 0.5, rnd())];
+        const A = [uO + j(0.01) + 0.02 * t, yO - lerp(8, 40, t) + j(6)];
+        if (!s || !(Bp = shrink(A, Bp)) || Math.hypot((Bp[0] - A[0]) * HW, Bp[1] - A[1]) < 40) continue;
+        const C = [lerp(A[0], Bp[0], 0.5) + j(0.02), lerp(A[1], Bp[1], 0.5) + lerp(6, 18, rnd())];
+        fold(fx, A, C, Bp, lerp(3, 7, amt) * lerp(0.8, 1.2, rnd()), lens, s * lerp(0.35, 0.8, amt));
+      }
+    }
+
+    // -- back: folds radiating from the bottom of the back seam over the buttock
+    const rearRoom = (u) => lower(u) - waist(u);
+    if (rearRoom(0.97) > 50) {
+      const A0 = [0.985, uv.B(1) - 10];
+      const n = 5;
+      for (let k = 0; k < n; k++) {
+        const rank = [0.0, 0.2, 0.42, 0.62, 0.85][k] + j(0.05);
+        const s = vis(rank);
+        if (!s) continue;
+        const t = k / (n - 1);
+        const uEnd = lerp(0.93, Math.max(0.62, g.uP + 0.08), t) + j(0.02);
+        let Bp = [uEnd, waist(uEnd) + topInset + rearRoom(uEnd) * lerp(0.12, 0.45, rnd())];
+        const A = [A0[0] - 0.01 * t, A0[1] - lerp(4, 30, t) + j(4)];
+        if (!inFabric(A[0], A[1], 4) || !(Bp = shrink(A, Bp))) continue;
+        if (Math.hypot((Bp[0] - A[0]) * HW, Bp[1] - A[1]) < 45) continue;
+        // folds wrap around the curve of the buttock: bow outward and downward
+        const C = [lerp(A[0], Bp[0], 0.45) - 0.03, lerp(A[1], Bp[1], 0.5) + lerp(10, 26, rnd())];
+        fold(fx, A, C, Bp, lerp(3.5, 8, amt) * lerp(0.8, 1.2, rnd()), lens, s * lerp(0.35, 0.85, amt));
+      }
+      // sag folds above the lower rear edge (full-coverage backs)
+      for (let k = 0; k < 2; k++) {
+        const s = vis(0.5 + 0.25 * k + j(0.05));
+        if (!s) continue;
+        const u0 = lerp(0.97, 0.8, k * 0.6) + j(0.02), u1 = u0 - lerp(0.12, 0.2, rnd());
+        const y0 = lower(u0) - lerp(18, 34, rnd()), y1 = lower(u1) - lerp(22, 40, rnd());
+        if (!inFabric(u0, y0, 4) || !inFabric(u1, y1, 4)) continue;
+        fold(fx, [u0, y0], [(u0 + u1) / 2, (y0 + y1) / 2 - 8], [u1, y1], lerp(2.5, 5, amt), lens, s * lerp(0.3, 0.65, amt));
+      }
+    }
+
+    // -- waist elastic gathers
+    for (let u = 0.06 + rnd() * 0.03; u < 1.02; u += (lerp(26, 16, amt) + j(6)) / HW) {
+      const sideBias = Math.min(1, u / 0.45);                   // more at the sides and back
+      const rank = 0.15 + 0.75 * (1 - sideBias) + rnd() * 0.35;
+      const s = vis(rank);
+      if (!s) continue;
+      const y0 = waist(u) + topInset + 1;
+      const len = lerp(8, 26, rnd()) * lerp(0.7, 1.2, amt);
+      if (lower(u) - y0 < len + 14) continue;
+      const slope = (waist(u + 0.01) - waist(u - 0.01)) / (0.02 * HW);
+      const lean = -slope * len / HW + j(4) / HW;
+      const A = [u, y0], Bp = [u + lean, y0 + len];
+      fold(fx, A, [u + lean * 0.4 + j(2) / HW, y0 + len * 0.5], Bp, lerp(2.5, 4.5, amt), hang, s * lerp(0.3, 0.7, amt));
+    }
+
+    // -- leg elastic puckers (along the opening, pointing into the fabric)
+    const E = g.legEdge;
+    let acc = rnd() * 20;
+    for (let i = 2; i < E.length - 2; i++) {
+      const [x, y] = E[i];
+      acc += Math.hypot(x - E[i - 1][0], y - E[i - 1][1]);
+      const step = lerp(30, 18, amt);
+      if (acc < step) continue;
+      acc = j(5);
+      const u = (x - CX) / HW;
+      if (u > 1.01) continue;
+      const rear = u > g.uP ? 1 : 0;
+      const rank = (rear ? 0.25 : 0.6) + rnd() * 0.4;
+      const s = vis(rank);
+      if (!s) continue;
+      let tx = E[i + 2][0] - E[i - 2][0], ty = E[i + 2][1] - E[i - 2][1];
+      const d = Math.hypot(tx, ty) || 1;
+      tx /= d; ty /= d;
+      let nx = -ty, ny = tx;
+      if (Math.abs(ty) > 0.8 ? nx > 0 : ny > 0) { nx = -nx; ny = -ny; }   // into the fabric
+      const len = lerp(7, 18, rnd()) * lerp(0.7, 1.15, amt);
+      const x0 = x + nx * (legInset + 1), y0 = y + ny * (legInset + 1);
+      const A = [(x0 - CX) / HW, y0], Bp = [(x0 + nx * len - CX) / HW, y0 + ny * len];
+      if (!inFabric(Bp[0], Bp[1], 2)) continue;
+      fold(fx, A, [(A[0] + Bp[0]) / 2 + j(1.5) / HW, (A[1] + Bp[1]) / 2], Bp, lerp(2.2, 4, amt), hang, s * lerp(0.28, 0.65, amt));
+    }
+  }
+}
+
 function strokeCurve(ctx, c) {
   const draw = (fx) => {
     ctx.beginPath();
@@ -784,6 +959,11 @@ export function renderDesign(p, colors, uv, canvas) {
   ctx.globalCompositeOperation = 'source-atop';
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
+  if (p.wrinkles > 0) {
+    const top = p.waistband.on ? Math.min(p.waistband.width, Math.max(6, thin * 0.6)) : p.trim.on ? 3 : 0;
+    const legIn = p.trim.on ? Math.min(p.trim.width, Math.max(3, thin * 0.4)) : 0;
+    drawWrinkles(ctx, p, g, uv, colors, top, legIn);
+  }
   if (p.seams.front || p.seams.gusset || p.seams.rear || p.seams.side) {
     ctx.strokeStyle = css(colors.seam);
     ctx.lineWidth = p.seams.width;
