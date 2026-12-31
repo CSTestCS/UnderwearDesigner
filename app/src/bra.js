@@ -57,7 +57,7 @@ export function randomBra(seed, keep = {}) {
     flavor: { peakX: rnd() },
   };
   // lower length (camisole): usually 0; drawn last so older seeds keep their shape
-  p.length = rnd() < 0.82 ? 0 : rnd() ** 1.2;
+  p.length = rnd() < 0.95 ? 0 : rnd() ** 1.2;
   for (const k of Object.keys(keep)) if (keep[k] !== undefined) p[k] = structuredClone(keep[k]);
   return p;
 }
@@ -76,6 +76,19 @@ function baseBot(x) {
   // Catmull-Rom on y (x spacing is near-uniform enough for a smooth curve)
   const t2 = t * t, t3 = t2 * t;
   return 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+}
+
+function catmull(P, n) {
+  const out = [];
+  for (let i = 0; i < P.length - 1; i++) {
+    const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(P.length - 1, i + 2)];
+    for (let k = 0; k < n; k++) {
+      const t = k / n, t2 = t * t, t3 = t2 * t;
+      out.push([0, 1].map((c) => 0.5 * (2 * p1[c] + (-p0[c] + p2[c]) * t + (2 * p0[c] - 5 * p1[c] + 4 * p2[c] - p3[c]) * t2 + (-p0[c] + 3 * p1[c] - 3 * p2[c] + p3[c]) * t3)));
+    }
+  }
+  out.push(P[P.length - 1]);
+  return out;
 }
 
 function hermite(y0, m0, y1, m1, t, L) {
@@ -244,67 +257,8 @@ export function renderBra(p, colors, uv, canvas) {
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // ---- garment body: between the top edge and the band bottom
-  ctx.fillStyle = css(colors.base);
-  ctx.beginPath();
-  curvePath(ctx, g.T);
-  for (let x = X1; x >= X0; x--) ctx.lineTo(x, g.Hem[x - X0]);
-  for (let x = X0; x <= X1; x++) ctx.lineTo(mirrorX(x), g.Hem[x - X0]);
-  ctx.closePath();
-  ctx.fill();
-
-  // ---- details on the fabric
-  ctx.globalCompositeOperation = 'source-atop';
-  if (p.bandAccent.on) {
-    ctx.fillStyle = css(colors.accent);
-    ctx.beginPath();
-    curvePath(ctx, g.Top);
-    for (let x = X1; x >= X0; x--) ctx.lineTo(x, g.Bot[x - X0] + 2);
-    for (let x = X0; x <= X1; x++) ctx.lineTo(mirrorX(x), g.Bot[x - X0] + 2);
-    ctx.closePath();
-    ctx.fill();
-  }
-  const s = p.seams;
-  if (s.underwire || s.vertical || s.horizontal) {
-    ctx.strokeStyle = css(colors.seam);
-    ctx.lineWidth = s.width;
-    const both = (draw) => { for (const fx of [(x) => x, mirrorX]) { ctx.beginPath(); draw(fx); ctx.stroke(); } };
-    if (s.underwire) {
-      // the cup / band seam under each cup
-      both((fx) => {
-        for (let x = CX + 6; x <= g.xS; x += 2) {
-          const y = g.at(g.Top, x) - 1;
-          x === CX + 6 ? ctx.moveTo(fx(x), y) : ctx.lineTo(fx(x), y);
-        }
-      });
-    }
-    if (s.vertical) {
-      const xv = g.xP + lerp(-28, 34, s.vPos);
-      both((fx) => {
-        ctx.moveTo(fx(xv), g.at(g.T, xv) - 6);
-        ctx.quadraticCurveTo(fx(xv + 10), (g.at(g.T, xv) + g.at(g.Top, xv)) / 2, fx(xv + 4), g.at(g.Top, xv) + 2);
-      });
-    }
-    if (s.horizontal) {
-      const yh = g.yPeak + (g.at(g.Top, g.xP) - g.yPeak) * lerp(0.3, 0.62, s.hPos);
-      both((fx) => {
-        ctx.moveTo(fx(CX), yh + 14);
-        ctx.quadraticCurveTo(fx((CX + g.xS) / 2), yh - 16, fx(g.xS + 20), yh + 22);
-      });
-    }
-  }
-  if (p.trim.on) {
-    ctx.strokeStyle = css(colors.accent);
-    ctx.lineWidth = 2 * p.trim.width;
-    ctx.beginPath();
-    curvePath(ctx, g.T);
-    ctx.stroke();
-    ctx.beginPath();
-    curvePath(ctx, g.Hem);
-    ctx.stroke();
-  }
-
-  // ---- straps
+  // ---- straps first: the garment is painted over them, so a strap in a different
+  // colour stops cleanly where it meets the cup / band instead of running into it
   ctx.globalCompositeOperation = 'source-over';
   ctx.fillStyle = css(p.bandAccent.on ? colors.accent : colors.base);
   const w = p.straps.width;
@@ -321,6 +275,65 @@ export function renderBra(p, colors, uv, canvas) {
       const back = cubicPts([1463, yb], [1463, lerp(yb, 266, 0.45)], [1452, 318], [1408, 266]);
       fillStrap(ctx, extend(back, 40), w, w * 0.9);
     }
+  }
+
+  // ---- garment body: between the top edge and the band bottom
+  ctx.fillStyle = css(colors.base);
+  ctx.beginPath();
+  curvePath(ctx, g.T);
+  for (let x = X1; x >= X0; x--) ctx.lineTo(x, g.Hem[x - X0]);
+  for (let x = X0; x <= X1; x++) ctx.lineTo(mirrorX(x), g.Hem[x - X0]);
+  ctx.closePath();
+  ctx.fill();
+
+  // ---- details on the fabric
+  ctx.globalCompositeOperation = 'source-atop';
+  const s = p.seams;
+  if (s.underwire || s.vertical || s.horizontal) {
+    ctx.strokeStyle = css(colors.seam);
+    ctx.lineWidth = s.width;
+    const both = (draw) => { for (const fx of [(x) => x, mirrorX]) { ctx.beginPath(); draw(fx); ctx.stroke(); } };
+    if (s.underwire) {
+      // underwire: a U under each breast along the edge loop where the breast meets
+      // the body (measured from the reference bras), clipped to the fabric
+      const UW = [[1041, 500], [1043, 526], [1049, 550], [1058, 568], [1070, 582], [1086, 594], [1106, 602], [1130, 607],
+        [1155, 608.5], [1180, 606], [1203, 600], [1222, 590], [1237, 577], [1248, 560], [1255, 538], [1257, 512], [1254, 484]];
+      const pts = catmull(UW, 8);
+      both((fx) => pts.forEach(([x, y], i) => (i ? ctx.lineTo(fx(x), y) : ctx.moveTo(fx(x), y))));
+    }
+    if (s.vertical) {
+      const xv = g.xP + lerp(-28, 34, s.vPos);
+      both((fx) => {
+        ctx.moveTo(fx(xv), g.at(g.T, xv) - 6);
+        ctx.quadraticCurveTo(fx(xv + 10), (g.at(g.T, xv) + g.at(g.Top, xv)) / 2, fx(xv + 4), g.at(g.Top, xv) + 2);
+      });
+    }
+    if (s.horizontal) {
+      const yh = g.yPeak + (g.at(g.Top, g.xP) - g.yPeak) * lerp(0.3, 0.62, s.hPos);
+      both((fx) => {
+        ctx.moveTo(fx(CX), yh + 14);
+        ctx.quadraticCurveTo(fx((CX + g.xS) / 2), yh - 16, fx(g.xS + 20), yh + 22);
+      });
+    }
+  }
+  if (p.bandAccent.on) {
+    ctx.fillStyle = css(colors.accent);
+    ctx.beginPath();
+    curvePath(ctx, g.Top);
+    for (let x = X1; x >= X0; x--) ctx.lineTo(x, g.Bot[x - X0] + 2);
+    for (let x = X0; x <= X1; x++) ctx.lineTo(mirrorX(x), g.Bot[x - X0] + 2);
+    ctx.closePath();
+    ctx.fill();
+  }
+  if (p.trim.on) {
+    ctx.strokeStyle = css(colors.accent);
+    ctx.lineWidth = 2 * p.trim.width;
+    ctx.beginPath();
+    curvePath(ctx, g.T);
+    ctx.stroke();
+    ctx.beginPath();
+    curvePath(ctx, g.Hem);
+    ctx.stroke();
   }
 
   // ---- lace (rare): above the neckline and/or below the band
