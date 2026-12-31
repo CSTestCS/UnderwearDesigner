@@ -21,12 +21,15 @@ Windows desktop app that procedurally designs new VRoid underwear-bottom texture
 | Leg opening shape | flat → extremely high arch |
 | Leg opening shift | arch apex toward the front ↔ back |
 | Waistband straightness | waist follows the leg curve (string styles) ↔ runs straight across |
-| Wrinkles | painted-on wear folds (gusset tension, rear fan, elastic gathers); never changes the cut |
+| Wrinkles | painted-on wear folds that follow the model's 3D shape (`assets/shape_map.png`, baked by `tools/bake_shape.py`): creases leave the hollows (crack, crotch) and wrap around the cheeks, plus gusset tension lines, sag folds and elastic gathers. Mirrored left/right; the seed picks the style. Never changes the cut |
 | Wrinkle opacity | blends the folds into the main colour → full strength |
 | Trim / Waistband | on/off + thickness; trim never runs along the butt seam |
 | Outer trim (lace) | Scallop, Floral, Picot, Ruffle, Eyelash or Zigzag lace sticking out of the leg openings and/or waist onto the skin; depth, pattern scale, colour |
 | Faux seams | front panel, gusset, rear panel, hip; position + thickness |
-| Colors | curated OKLCH palettes (neutrals black→white, pastels, vivid, deep), muddy hues avoided |
+| Print | any texture in `assets/prints` or added with **Add prints…**; recoloured with the garment palette (or tonal shades of the fabric), random scale and offset, tiled straight across (scale snapped so it meets itself at the back seam); seams, trims and wrinkles always sit on top |
+| Colors | generated OKLCH palettes and/or your swatches (`assets/swatches`, or **Add swatches…**); accents are picked to stand out from the fabric |
+
+The panel names the cut (Thong, Tanga, Cheeky, Brazilian Briefs, Hipsters, French Cut, Boyshort, Full Coverage Briefs…, with Low/High Rise, High Cut, Trimmed or Lace-Trim where they apply), measured from the finished shape, and the underwear PNG is exported under that name, e.g. `CheekyHipsters_1a2b3c4d.png`. Prints and swatches you add are kept in the app's data folder (**Open … folder**).
 
 ### Bra tab
 

@@ -25,6 +25,7 @@
       </div>
       <div class="tabpane" id="tab-underwear">
         <div class="piece-lock"><button id="lockUnderwear" class="lock wide" title="Keep the whole underwear when randomizing"><span class="ico"></span> Keep this underwear</button></div>
+        <div class="cut-name">Cut: <b id="cutName"></b></div>
         <section>
           <h2>Shape</h2>
           <div id="shape"></div>
@@ -45,6 +46,20 @@
             <button id="shuffleColors">New colors</button>
             <button id="lockColors" class="lock wide" title="Keep colors when randomizing"><span class="ico"></span> Keep</button>
           </div>
+          <div class="row">
+            <div class="row-head"><label>Colors come from</label></div>
+            <select id="paletteSource">
+              <option value="mix">Generated and your swatches</option>
+              <option value="swatches">Your swatches only</option>
+              <option value="generated">Generated only</option>
+            </select>
+          </div>
+          <div class="hint" id="swatchNames"></div>
+          <div class="btns">
+            <button id="addSwatches">Add swatches…</button>
+            <button id="openSwatches">Open swatches folder</button>
+          </div>
+          <div class="hint" id="libInfo"></div>
         </section>
       </div>
       <div class="tabpane" id="tab-bra" hidden>
@@ -103,7 +118,7 @@
     <section id="views">
       <div class="view" id="viewA" data-index="0">
         <div class="view-head">
-          <div><b>New design</b></div>
+          <div><b>New design</b> <span id="viewCut"></span></div>
           <div class="cams">
             <button data-view="front">Front</button><button data-view="back">Back</button><button data-view="side">Side</button><button data-view="low">Low</button><button data-view="full">Full</button>
           </div>

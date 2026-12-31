@@ -78,3 +78,7 @@ select { width: 100%; font: inherit; color: var(--text); background: var(--panel
 .piece-lock { padding: 8px 0 2px; }
 #panel h2 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
 #braColorRow.disabled, #braColorRow.disabled + .btns { opacity: .35; pointer-events: none; }
+.hint { font-size: 11px; color: var(--muted, #8a93a6); margin: 2px 0 6px; }
+.cut-name { margin: 4px 0 10px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel2); font-size: 13px; }
+.cut-name b { font-size: 14px; }
+#viewCut { font-weight: 400; opacity: 0.8; }

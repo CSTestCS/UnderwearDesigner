@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, protocol, net, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, Menu, shell } = require('electron');
 const path = require('path');
 const fs = require('fs/promises');
 const { pathToFileURL } = require('url');
@@ -62,6 +62,36 @@ app.whenReady().then(() => {
     writeSettings({ lastExportDir: path.dirname(filePath) });
     return { saved: true, filePath };
   });
+
+  // ---- user print / swatch libraries
+  const KINDS = new Set(['prints', 'swatches']);
+  const libDir = async (kind) => {
+    if (!KINDS.has(kind)) throw new Error('bad kind');
+    const dir = path.join(app.getPath('userData'), kind);
+    await fs.mkdir(dir, { recursive: true });
+    return dir;
+  };
+  const readLib = async (kind) => {
+    const dir = await libDir(kind);
+    const files = (await fs.readdir(dir)).filter((f) => f.toLowerCase().endsWith('.png')).sort();
+    const out = [];
+    for (const f of files) out.push({ file: f, data: (await fs.readFile(path.join(dir, f))).buffer });
+    return out;
+  };
+  ipcMain.handle('list-assets', (e, kind) => readLib(kind));
+  ipcMain.handle('add-assets', async (event, kind) => {
+    const dir = await libDir(kind);
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: kind === 'prints' ? 'Add print textures' : 'Add palette swatches',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'PNG image', extensions: ['png'] }],
+    });
+    if (canceled) return [];
+    for (const f of filePaths) await fs.copyFile(f, path.join(dir, path.basename(f)));
+    return readLib(kind);
+  });
+  ipcMain.handle('open-asset-folder', async (e, kind) => shell.openPath(await libDir(kind)));
 
   Menu.setApplicationMenu(null);
   createWindow();

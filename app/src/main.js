@@ -1,10 +1,11 @@
 import { Viewer } from './viewer.js';
 import {
-  UVLayout, randomDesign, renderDesign, coverageMask, similarity, mulberry32, SHAPE_KEYS, MATCH_RECT, LACE_STYLES,
+  UVLayout, randomDesign, renderDesign, coverageMask, similarity, mulberry32, SHAPE_KEYS, MATCH_RECT, LACE_STYLES, cutName,
 } from './generator.js';
 import {
-  randomBaseColor, accentFor, seamFor, randomSkinTone, rgbToHex, hexToRgb, laceFor,
+  randomBaseColor, accentFor, seamFor, randomSkinTone, rgbToHex, hexToRgb, laceFor, parseSwatch, paletteFromSwatches,
 } from './color.js';
+import { preparePrint } from './prints.js';
 import { randomBra, renderBra, BRA_RECT } from './bra.js';
 
 const $ = (s) => document.querySelector(s);
@@ -77,6 +78,8 @@ function averageColor(src, x, y, w, h) {
 /* ------------------------------------------------------------------ */
 
 const state = {
+  paletteSource: 'mix',          // 'generated' | 'swatches' | 'mix'
+  cut: '',
   design: null,
   colors: null,
   skin: null,
@@ -123,6 +126,7 @@ const SLIDERS = [
   { key: 'wrinkleOpacity', label: 'Wrinkle opacity', lo: 'blended', hi: 'strong' },
 ];
 
+let prints = [], swatches = [];
 let uv, viewers, refs = [], braRefs = [], genCanvas, braCanvas, skinBody, skinFace, skinBase, refTintCanvas, braRefTintCanvas;
 
 /* ------------------------------------------------------------------ */
@@ -132,16 +136,19 @@ let uv, viewers, refs = [], braRefs = [], genCanvas, braCanvas, skinBody, skinFa
 async function boot() {
   buildPanel();
   status('Loading model…');
-  const [vrmBuf, island, allowed, refList, braRefList, remap] = await Promise.all([
+  const libsReady = loadLibraries();
+  const [vrmBuf, island, allowed, refList, braRefList, remap, shapeMap] = await Promise.all([
     fetchBuf(ASSETS + 'model.vrm'),
     loadBitmap(ASSETS + 'uv_island.png'),
     loadBitmap(ASSETS + 'uv_allowed.png'),
     fetch('dist/references.json').then((r) => r.json()),
     fetch('dist/bra_references.json').then((r) => r.json()),
     fetchBuf(ASSETS + 'leg_remap.bin'),
+    loadBitmap(ASSETS + 'shape_map.png'),
   ]);
   const islandC = toCanvas(island);
   uv = new UVLayout(islandC.getContext('2d').getImageData(0, 0, 2048, 2048), toCanvas(allowed), remap);
+  uv.setShape(toCanvas(shapeMap).getContext('2d').getImageData(0, 0, shapeMap.width, shapeMap.height));
   genCanvas = canvas();
   braCanvas = canvas();
   braRefTintCanvas = canvas();
@@ -161,6 +168,9 @@ async function boot() {
   // reference skin colour of the stock body texture (belly area)
   skinBase = averageColor(viewers[0].origBody, 960, 560, 128, 160);
 
+  status('Loading prints and swatches…');
+  await libsReady;
+
   status('Indexing your reference textures…');
   refs = await loadReferences(refList, 'references/', undefined);
   braRefs = await loadReferences(braRefList, 'bra_references/', BRA_RECT);
@@ -168,6 +178,74 @@ async function boot() {
   randomize();
   status('');
   $('#loading').remove();
+}
+
+function fillPrintSelect() {
+  const sel = $('#printSelect');
+  if (!sel) return;
+  sel.innerHTML = prints.map((p, i) => `<option value="${i}">${p.name}${p.user ? ' (yours)' : ''}</option>`).join('');
+}
+
+/* ---- print / swatch libraries: bundled assets plus the user's own ---- */
+const prettyName = (file) => file.replace(/\.png$/i, '').replace(/LegoBlack/g, '').replace(/([a-z])([A-Z])/g, '$1 $2').trim();
+
+async function libraryEntries(kind) {
+  const out = [];
+  try {
+    const list = await (await fetch(`dist/${kind}.json`)).json();
+    for (const r of list) out.push({ name: r.name, user: false, blob: () => fetch(ASSETS + kind + '/' + encodeURIComponent(r.file)).then((x) => x.blob()) });
+  } catch (e) { console.warn('no bundled', kind, e); }
+  if (window.desktop?.listAssets) {
+    for (const f of await window.desktop.listAssets(kind)) out.push({ name: prettyName(f.file), user: true, blob: async () => new Blob([f.data], { type: 'image/png' }) });
+  }
+  return out;
+}
+
+async function loadPrints() {
+  const out = [];
+  for (const e of await libraryEntries('prints')) {
+    try {
+      const bmp = await createImageBitmap(await e.blob());
+      out.push({ ...preparePrint(bmp, e.name), user: e.user });
+      bmp.close();
+    } catch (err) { console.warn('print failed', e.name, err); }
+  }
+  // a user print with the same name replaces the bundled one
+  const seen = new Map();
+  for (const pr of out) seen.set(pr.name, pr);
+  prints = [...seen.values()];
+}
+
+async function loadSwatches() {
+  const out = new Map();
+  const parsed = await Promise.all((await libraryEntries('swatches')).map(async (e) => {
+    try {
+      const bmp = await createImageBitmap(await e.blob());
+      const c = canvas(bmp.width, bmp.height);
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close();
+      const sw = parseSwatch(ctx.getImageData(0, 0, c.width, c.height).data);
+      return sw && { name: e.name, ...sw };
+    } catch (err) { console.warn('swatch failed', e.name, err); return null; }
+  }));
+  for (const sw of parsed) if (sw) out.set(sw.name, sw);
+  swatches = [...out.values()];
+}
+
+async function loadLibraries() {
+  await Promise.all([loadPrints(), loadSwatches()]);
+  fillPrintSelect();
+  $('#libInfo').textContent = `${prints.length} prints · ${swatches.length} swatches`;
+}
+
+async function addToLibrary(kind) {
+  if (!window.desktop?.addAssets) { toast('Adding files works in the desktop app'); return; }
+  const r = await window.desktop.addAssets(kind);
+  if (!r.length) return;
+  await loadLibraries();
+  toast(kind === 'prints' ? `Prints: ${prints.length}` : `Swatches: ${swatches.length}`);
+  regenerate('underwear');
 }
 
 async function loadReferences(list, dir, rect) {
@@ -202,6 +280,9 @@ function newSeed() {
 const hex8 = (n) => n.toString(16).toUpperCase().padStart(8, '0');
 
 function paletteFrom(rnd) {
+  const src = state.paletteSource;
+  const useSwatches = swatches.length > 1 && (src === 'swatches' || (src === 'mix' && rnd() < 0.5));
+  if (useSwatches) return paletteFromSwatches(swatches, rnd);
   const base = randomBaseColor(rnd).rgb;
   return { base, accent: accentFor(base, rnd), seam: seamFor(base), ...laceFor(base, rnd) };
 }
@@ -232,7 +313,10 @@ const braColors = () => (state.braMatchColors ? state.colors : state.braColors);
 function regenerate(which = 'both') {
   const t0 = performance.now();
   if (which !== 'bra') {
-    renderDesign(state.design, state.colors, uv, genCanvas);
+    const res = renderDesign(state.design, state.colors, uv, genCanvas, { prints });
+    state.cut = cutName(state.design, res.geometry, uv);
+    $('#cutName').textContent = state.cut;
+    $('#viewCut').textContent = '· ' + state.cut;
     findMatches();
   }
   if (which !== 'underwear' || state.braMatchColors) {
@@ -323,7 +407,8 @@ function drawPreview() {
 async function exportPng(which = 'underwear') {
   const bra = which === 'bra';
   const blob = await new Promise((res) => (bra ? braCanvas : genCanvas).toBlob(res, 'image/png'));
-  const name = bra ? `Bra_${hex8(state.bra.seed)}.png` : `Underwear_${hex8(state.design.seed)}.png`;
+  const camel = (state.cut || 'Underwear').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join('');
+  const name = bra ? `Bra_${hex8(state.bra.seed)}.png` : `${camel}_${hex8(state.design.seed)}.png`;
   if (window.desktop?.savePng) {
     const r = await window.desktop.savePng(name, await blob.arrayBuffer());
     if (r.saved) toast(`Saved ${r.filePath}`);
@@ -523,10 +608,77 @@ function buildPanel() {
   }
   det.appendChild(seams);
 
+  // print
+  const pr = document.createElement('div');
+  pr.className = 'row';
+  const ph = document.createElement('div');
+  ph.className = 'row-head';
+  ph.appendChild(lockButton('print', (on) => (on ? state.locks.add('print') : state.locks.delete('print'))));
+  const pl = document.createElement('label');
+  pl.className = 'check';
+  pl.innerHTML = '<input type="checkbox"> Print';
+  const pcb = pl.querySelector('input');
+  pcb.addEventListener('change', () => { state.design.print.on = pcb.checked; pr.classList.toggle('off', !pcb.checked); queueRegen(); });
+  ph.appendChild(pl);
+  pr.appendChild(ph);
+  const psub = document.createElement('div');
+  psub.className = 'row sub';
+  const psel = document.createElement('select');
+  psel.id = 'printSelect';
+  psel.addEventListener('change', () => { state.design.print.pick = (+psel.value + 0.5) / Math.max(1, prints.length); queueRegen(); });
+  psub.insertAdjacentHTML('beforeend', '<div class="row-head"><label>Pattern</label></div>');
+  psub.appendChild(psel);
+  const pchecks = document.createElement('div');
+  pchecks.className = 'seam-grid flush';
+  for (const [k, label] of [['tonal', 'Tonal (shades of the fabric)'], ['swap', 'Swap print colors']]) {
+    const l = document.createElement('label');
+    l.className = 'check';
+    l.innerHTML = `<input type="checkbox"> ${label}`;
+    const cb = l.querySelector('input');
+    cb.addEventListener('change', () => { state.design.print[k] = cb.checked; queueRegen(); });
+    syncers.push(() => (cb.checked = !!state.design.print[k]));
+    pchecks.appendChild(l);
+  }
+  psub.appendChild(pchecks);
+  pr.appendChild(psub);
+  for (const [cfg, key, min, max, step, fmt] of [
+    [{ label: 'Print scale', lo: 'small', hi: 'large' }, 'scale', 0.15, 1.5, 0.01, (v) => `${v.toFixed(2)}×`],
+    [{ label: 'Offset across', lo: '', hi: '' }, 'ox', 0, 1, 0.001],
+    [{ label: 'Offset down', lo: '', hi: '' }, 'oy', 0, 1, 0.001],
+    [{ label: 'Texture strength', lo: 'subtle', hi: 'strong' }, 'strength', 0, 1, 0.001],
+  ]) {
+    const r = sliderRow(cfg, () => state.design.print[key], (v) => (state.design.print[key] = v), min, max, step, fmt);
+    r.classList.add('sub');
+    pr.appendChild(r);
+    syncers.push(r._sync);
+  }
+  const pbtn = document.createElement('div');
+  pbtn.className = 'btns';
+  pbtn.innerHTML = '<button id="addPrints">Add prints…</button><button id="openPrints">Open prints folder</button>';
+  pr.appendChild(pbtn);
+  syncers.push(() => {
+    pcb.checked = state.design.print.on;
+    pr.classList.toggle('off', !pcb.checked);
+    psel.value = String(Math.min(prints.length - 1, Math.floor(state.design.print.pick * prints.length)));
+  });
+  det.appendChild(pr);
+  pbtn.querySelector('#addPrints').addEventListener('click', () => addToLibrary('prints'));
+  pbtn.querySelector('#openPrints').addEventListener('click', () => window.desktop?.openAssetFolder?.('prints'));
+
+  // palette source / swatches
+  $('#paletteSource').addEventListener('change', (e) => (state.paletteSource = e.target.value));
+  $('#addSwatches').addEventListener('click', () => addToLibrary('swatches'));
+  $('#openSwatches').addEventListener('click', () => window.desktop?.openAssetFolder?.('swatches'));
+  syncers.push(() => {
+    const n = state.colors?.names;
+    $('#swatchNames').textContent = n ? `Swatches: ${n.base} · ${n.accent}${n.lace && n.lace !== n.accent ? ' · ' + n.lace : ''}` : 'Generated colors';
+  });
+
   // colours
   for (const [id, key] of [['#cBase', 'base'], ['#cAccent', 'accent'], ['#cSeam', 'seam'], ['#cLace', 'lace']]) {
     $(id).addEventListener('input', (e) => {
       state.colors[key] = hexToRgb(e.target.value);
+      delete state.colors.names;
       if (key === 'lace') {
         const v = state.colors.lace;
         state.colors.laceShade = v.map((c) => Math.round(c * 0.8));
@@ -782,4 +934,4 @@ boot().catch((e) => {
 });
 
 // exposed for automated checks
-window.__designer = { state, get braCanvas() { return braCanvas; }, randomize, regenerate, exportPng, get genCanvas() { return genCanvas; }, get viewers() { return viewers; } };
+window.__designer = { get uv() { return uv; }, state, get braCanvas() { return braCanvas; }, randomize, regenerate, exportPng, get genCanvas() { return genCanvas; }, get viewers() { return viewers; } };

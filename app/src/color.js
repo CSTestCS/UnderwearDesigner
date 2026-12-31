@@ -150,3 +150,69 @@ export function laceFor(baseRgb, rnd) {
   const ll = rgbToOklch(lace);
   return { lace, laceShade: oklchToRgb(Math.max(0.12, ll.L - 0.1), ll.C, ll.h) };
 }
+
+/* ------------------------------------------------------------------ */
+/* Palette swatches (the user's own named colours)                     */
+/* ------------------------------------------------------------------ */
+
+/**
+ * A swatch image holds one colour in a few shades (main, darker, lighter).
+ * Returns { main, dark, light } from its RGBA pixel data.
+ */
+export function parseSwatch(data) {
+  const counts = new Map();
+  for (let i = 0; i < data.length; i += 4) {
+    if (data[i + 3] < 200) continue;
+    const k = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+    counts.set(k, (counts.get(k) || 0) + 1);
+  }
+  const cols = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
+    .map(([k]) => [(k >> 16) & 255, (k >> 8) & 255, k & 255]);
+  if (!cols.length) return null;
+  const main = cols[0];
+  const Lm = rgbToOklch(main).L;
+  const others = cols.slice(1).sort((a, b) => rgbToOklch(a).L - rgbToOklch(b).L);
+  const dark = others.find((c) => rgbToOklch(c).L < Lm) || oklchToRgb(Math.max(0.05, Lm - 0.08), rgbToOklch(main).C, rgbToOklch(main).h);
+  const light = [...others].reverse().find((c) => rgbToOklch(c).L > Lm) || oklchToRgb(Math.min(0.99, Lm + 0.08), rgbToOklch(main).C, rgbToOklch(main).h);
+  return { main, dark, light };
+}
+
+const hueDist = (a, b) => {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+};
+
+/**
+ * Build a garment palette from swatches [{ name, main, dark, light }].
+ * Accent and lace swatches are chosen to stand out from the fabric (in lightness,
+ * or in hue for colourful pairs) so the result never turns muddy.
+ */
+export function paletteFromSwatches(swatches, rnd) {
+  const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+  const lch = (s) => rgbToOklch(s.main);
+  const base = pick(swatches);
+  const B = lch(base);
+  const contrast = (s) => {
+    const o = lch(s);
+    const dL = Math.abs(o.L - B.L);
+    const neutral = o.C < 0.035 || B.C < 0.035;
+    return s !== base && (dL > 0.22 || (!neutral && dL > 0.08 && hueDist(o.h, B.h) > 50));
+  };
+  const r = rnd();
+  let pool;
+  if (r < 0.3) pool = swatches.filter((s) => s !== base && hueDist(lch(s).h, B.h) < 25 && Math.abs(lch(s).L - B.L) > 0.18);   // tonal
+  else if (r < 0.55) pool = swatches.filter((s) => lch(s).C < 0.04 && Math.abs(lch(s).L - B.L) > 0.3);                      // neutral
+  else pool = swatches.filter(contrast);
+  if (!pool.length) pool = swatches.filter(contrast);
+  const accent = pool.length ? pick(pool) : base;
+  const lacePool = rnd() < 0.5 ? [accent] : swatches.filter((s) => lch(s).C < 0.04 && Math.abs(lch(s).L - B.L) > 0.25);
+  const lace = lacePool.length ? pick(lacePool) : accent;
+  return {
+    base: base.main,
+    accent: accent === base ? (B.L > 0.5 ? base.dark : base.light) : accent.main,
+    seam: B.L < 0.25 ? base.light : base.dark,
+    lace: lace.main,
+    laceShade: lace.dark,
+    names: { base: base.name, accent: accent.name, lace: lace.name },
+  };
+}

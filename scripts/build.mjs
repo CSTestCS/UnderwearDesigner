@@ -29,6 +29,14 @@ const braRefs = readdirSync(path.join(root, 'assets/bra_references'))
   .map((file) => ({ file, name: pretty(file).replace(/ Black$/, '').replace('TShirt', 'T-Shirt') }));
 writeFileSync(path.join(root, 'app/dist/bra_references.json'), JSON.stringify(braRefs, null, 1));
 
+for (const kind of ['prints', 'swatches']) {
+  const list = readdirSync(path.join(root, 'assets', kind))
+    .filter((f) => f.toLowerCase().endsWith('.png'))
+    .sort()
+    .map((file) => ({ file, name: pretty(file) }));
+  writeFileSync(path.join(root, `app/dist/${kind}.json`), JSON.stringify(list, null, 1));
+}
+
 await build({
   entryPoints: [path.join(root, 'app/src/main.js')],
   bundle: true,

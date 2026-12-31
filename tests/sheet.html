@@ -9,6 +9,7 @@ window.run = async (seeds, overrides, cols=4) => {
   const allowed = toCanvas(await img('../assets/uv_allowed.png'));
   const remap = await (await fetch('../assets/leg_remap.bin')).arrayBuffer();
   const uv = new UVLayout(island.getContext('2d').getImageData(0,0,2048,2048), allowed, remap);
+  const shp = toCanvas(await img('../assets/shape_map.png')); uv.setShape(shp.getContext('2d').getImageData(0,0,shp.width,shp.height));
   const cw=568, ch=360;
   const sheet=document.createElement('canvas'); sheet.width=cols*cw; sheet.height=Math.ceil(seeds.length/cols)*ch;
   const sx=sheet.getContext('2d'); sx.fillStyle='#e6bea0'; sx.fillRect(0,0,sheet.width,sheet.height);
