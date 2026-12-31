@@ -9,6 +9,6 @@ const overrides = JSON.parse(process.argv[5]||'null');
 const b=await chromium.launch(); const pg=await b.newPage();
 pg.on('console',m=>console.log('console:',m.text())); pg.on('pageerror',e=>console.log('pageerror:',e.message));
 await pg.goto('http://localhost:8765/tests/sheet.html'); await pg.waitForFunction('window.ready');
-const url=await pg.evaluate(([s,o])=>window.run(s,o),[seeds,overrides]);
+const url=await pg.evaluate(([s,o,bra])=>(bra?window.runBra:window.run)(s,o),[seeds,overrides,!!process.env.BRA]);
 writeFileSync(process.argv[4]||'sheet.png', Buffer.from(url.split(',')[1],'base64'));
 await b.close(); srv.close();

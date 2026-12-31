@@ -23,6 +23,11 @@ const refs = readdirSync(path.join(root, 'assets/references'))
   .sort()
   .map((file) => ({ file, name: pretty(file) }));
 writeFileSync(path.join(root, 'app/dist/references.json'), JSON.stringify(refs, null, 1));
+const braRefs = readdirSync(path.join(root, 'assets/bra_references'))
+  .filter((f) => f.toLowerCase().endsWith('.png'))
+  .sort()
+  .map((file) => ({ file, name: pretty(file).replace(/ Black$/, '').replace('TShirt', 'T-Shirt') }));
+writeFileSync(path.join(root, 'app/dist/bra_references.json'), JSON.stringify(braRefs, null, 1));
 
 await build({
   entryPoints: [path.join(root, 'app/src/main.js')],
@@ -34,4 +39,4 @@ await build({
   outfile: path.join(root, 'app/dist/bundle.js'),
   logLevel: 'info',
 });
-console.log(`references: ${refs.length}`);
+console.log(`references: ${refs.length} underwear, ${braRefs.length} bras`);

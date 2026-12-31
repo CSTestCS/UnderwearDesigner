@@ -5,6 +5,7 @@ import {
 import {
   randomBaseColor, accentFor, seamFor, randomSkinTone, rgbToHex, hexToRgb, laceFor,
 } from './color.js';
+import { randomBra, renderBra, BRA_RECT } from './bra.js';
 
 const $ = (s) => document.querySelector(s);
 const ASSETS = '../assets/';
@@ -81,6 +82,17 @@ const state = {
   skin: null,
   locks: new Set(),
   colorsLocked: false,
+  bra: null,
+  braColors: null,
+  braLocks: new Set(),
+  braColorsLocked: false,
+  braMatchColors: true,
+  keepUnderwear: false,
+  keepBra: false,
+  showUnderwear: true,
+  tab: 'underwear',
+  braMatches: [],
+  braMatchIndex: 0,
   skinLocked: false,
   showBra: true,
   showTail: false,
@@ -89,6 +101,15 @@ const state = {
   matchIndex: 0,
   matches: [],
 };
+
+const BRA_SLIDERS = [
+  { key: 'coverage', label: 'Cup coverage', lo: 'minimal', hi: 'full' },
+  { key: 'plunge', label: 'Neckline', lo: 'deep plunge', hi: 'high' },
+  { key: 'cupShape', label: 'Cup shape', lo: 'triangle', hi: 'rounded' },
+  { key: 'cupWidth', label: 'Cup width', lo: 'narrow', hi: 'wide' },
+  { key: 'band', label: 'Band width', lo: 'thin', hi: 'wide' },
+  { key: 'sides', label: 'Side / back height', lo: 'low', hi: 'high' },
+];
 
 const SLIDERS = [
   { key: 'crotch', label: 'Crotch coverage', lo: 'narrow', hi: 'wide' },
@@ -99,7 +120,7 @@ const SLIDERS = [
   { key: 'straightness', label: 'Waistband straightness', lo: 'follows curve', hi: 'straight' },
 ];
 
-let uv, bra, viewers, refs = [], genCanvas, braTinted, skinBody, skinFace, skinBase, refTintCanvas;
+let uv, viewers, refs = [], braRefs = [], genCanvas, braCanvas, skinBody, skinFace, skinBase, refTintCanvas, braRefTintCanvas;
 
 /* ------------------------------------------------------------------ */
 /* boot                                                                */
@@ -108,19 +129,19 @@ let uv, bra, viewers, refs = [], genCanvas, braTinted, skinBody, skinFace, skinB
 async function boot() {
   buildPanel();
   status('Loading model…');
-  const [vrmBuf, island, allowed, braImg, refList, remap] = await Promise.all([
+  const [vrmBuf, island, allowed, refList, braRefList, remap] = await Promise.all([
     fetchBuf(ASSETS + 'model.vrm'),
     loadBitmap(ASSETS + 'uv_island.png'),
     loadBitmap(ASSETS + 'uv_allowed.png'),
-    loadBitmap(ASSETS + 'bra.png'),
     fetch('dist/references.json').then((r) => r.json()),
+    fetch('dist/bra_references.json').then((r) => r.json()),
     fetchBuf(ASSETS + 'leg_remap.bin'),
   ]);
   const islandC = toCanvas(island);
   uv = new UVLayout(islandC.getContext('2d').getImageData(0, 0, 2048, 2048), toCanvas(allowed), remap);
-  bra = braImg;
   genCanvas = canvas();
-  braTinted = canvas();
+  braCanvas = canvas();
+  braRefTintCanvas = canvas();
   skinBody = canvas();
   skinFace = canvas(1024, 1024);
   refTintCanvas = canvas();
@@ -138,25 +159,26 @@ async function boot() {
   skinBase = averageColor(viewers[0].origBody, 960, 560, 128, 160);
 
   status('Indexing your reference textures…');
-  refs = await loadReferences(refList);
+  refs = await loadReferences(refList, 'references/', undefined);
+  braRefs = await loadReferences(braRefList, 'bra_references/', BRA_RECT);
 
   randomize();
   status('');
   $('#loading').remove();
 }
 
-async function loadReferences(list) {
+async function loadReferences(list, dir, rect) {
   const out = [];
   let i = 0;
   for (const r of list) {
     i++;
     status(`Indexing your reference textures… ${i}/${list.length}`);
     try {
-      const resp = await fetch(ASSETS + 'references/' + encodeURIComponent(r.file));
+      const resp = await fetch(ASSETS + dir + encodeURIComponent(r.file));
       const blob = await resp.blob();
       const bmp = await createImageBitmap(blob);
       if (bmp.width !== 2048 || bmp.height !== 2048) { bmp.close(); continue; }
-      const mask = coverageMask(bmp);
+      const mask = coverageMask(bmp, rect);
       bmp.close();
       out.push({ ...r, blob, mask, bitmap: null });
     } catch (e) {
@@ -174,30 +196,49 @@ function newSeed() {
   return (crypto.getRandomValues(new Uint32Array(1))[0] >>> 0) || 1;
 }
 
+const hex8 = (n) => n.toString(16).toUpperCase().padStart(8, '0');
+
+function paletteFrom(rnd) {
+  const base = randomBaseColor(rnd).rgb;
+  return { base, accent: accentFor(base, rnd), seam: seamFor(base), ...laceFor(base, rnd) };
+}
+
 function randomize() {
   const seed = newSeed();
-  const keep = {};
-  for (const k of state.locks) keep[k] = state.design?.[k];
-  state.design = randomDesign(seed, keep);
   const rnd = mulberry32(seed ^ 0x5bd1e995);
-  if (!state.colorsLocked || !state.colors) {
-    const base = randomBaseColor(rnd).rgb;
-    state.colors = { base, accent: accentFor(base, rnd), seam: seamFor(base), ...laceFor(base, rnd) };
+  if (!state.keepUnderwear || !state.design) {
+    const keep = {};
+    for (const k of state.locks) keep[k] = state.design?.[k];
+    state.design = randomDesign(seed, keep);
+    if (!state.colorsLocked || !state.colors) state.colors = paletteFrom(rnd);
+  }
+  if (!state.keepBra || !state.bra) {
+    const keep = {};
+    for (const k of state.braLocks) keep[k] = state.bra?.[k];
+    state.bra = randomBra(newSeed(), keep);
+    if (!state.braColorsLocked || !state.braColors) state.braColors = paletteFrom(mulberry32(state.bra.seed ^ 0x77));
   }
   if (!state.skinLocked || !state.skin) state.skin = randomSkinTone(rnd);
   syncPanel();
   applySkin();
-  regenerate();
+  regenerate('both');
 }
 
-function regenerate() {
+const braColors = () => (state.braMatchColors ? state.colors : state.braColors);
+
+function regenerate(which = 'both') {
   const t0 = performance.now();
-  renderDesign(state.design, state.colors, uv, genCanvas);
-  tintBra();
-  findMatches();
+  if (which !== 'bra') {
+    renderDesign(state.design, state.colors, uv, genCanvas);
+    findMatches();
+  }
+  if (which !== 'underwear' || state.braMatchColors) {
+    renderBra(state.bra, braColors(), uv, braCanvas);
+    findBraMatches();
+  }
   compose();
   drawPreview();
-  $('#seed').textContent = `#${state.design.seed.toString(16).toUpperCase().padStart(8, '0')}`;
+  $('#seed').textContent = `#${hex8(state.design.seed)} · bra #${hex8(state.bra.seed)}`;
   console.debug('regen ms', Math.round(performance.now() - t0));
 }
 
@@ -210,12 +251,9 @@ function applySkin() {
   }
 }
 
-// the supplied bra is flat navy with darker details: tint by luminance ratio
+// the reference textures are flat navy with darker details: tint by ratio
 const NAVY = [27, 42, 52];
-function tintBra() {
-  const f = state.colors.base.map((v, i) => Math.max(v, 6) / NAVY[i]);
-  recolorMultiply(bra, braTinted, f);
-}
+const tintFactor = (c) => c.base.map((v, i) => Math.max(v, 6) / NAVY[i]);
 
 function findMatches() {
   const m = coverageMask(genCanvas);
@@ -227,6 +265,16 @@ function findMatches() {
   renderMatchList();
 }
 
+function findBraMatches() {
+  const m = coverageMask(braCanvas, BRA_RECT);
+  state.braMatches = braRefs
+    .map((r, i) => ({ i, score: similarity(m, r.mask) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+  state.braMatchIndex = 0;
+  renderMatchList();
+}
+
 async function refBitmap(r) {
   if (!r.bitmap) r.bitmap = await createImageBitmap(r.blob);
   return r.bitmap;
@@ -235,43 +283,44 @@ async function refBitmap(r) {
 let composeToken = 0;
 async function compose() {
   const token = ++composeToken;
-  const braLayer = state.showBra ? braTinted : null;
-  viewers[0].setBodyLayers([skinBody, genCanvas, braLayer]);
-  const best = state.matches[state.matchIndex];
-  if (!best) {
-    viewers[1].setBodyLayers([skinBody, braLayer]);
-    return;
-  }
-  const r = refs[best.i];
-  const bmp = await refBitmap(r);
+  const uw = state.showUnderwear ? genCanvas : null;
+  const br = state.showBra ? braCanvas : null;
+  viewers[0].setBodyLayers([skinBody, uw, br]);
+  const mu = state.matches[state.matchIndex], mb = state.braMatches[state.braMatchIndex];
+  const ru = mu && refs[mu.i], rb = mb && braRefs[mb.i];
+  const [bu, bb] = await Promise.all([ru ? refBitmap(ru) : null, rb ? refBitmap(rb) : null]);
   if (token !== composeToken) return;
-  let layer = bmp;
+  let lu = state.showUnderwear ? bu : null, lb = state.showBra ? bb : null;
   if (state.tintMatch) {
-    const f = state.colors.base.map((v, i) => Math.max(v, 6) / NAVY[i]);
-    layer = recolorMultiply(bmp, refTintCanvas, f);
+    if (lu) lu = recolorMultiply(bu, refTintCanvas, tintFactor(state.colors));
+    if (lb) lb = recolorMultiply(bb, braRefTintCanvas, tintFactor(braColors()));
   }
-  viewers[1].setBodyLayers([skinBody, layer, braLayer]);
-  $('#matchName').textContent = r.name;
-  $('#matchScore').textContent = `${Math.round(best.score * 100)}% shape overlap`;
+  viewers[1].setBodyLayers([skinBody, lu, lb]);
+  const parts = [];
+  if (ru && state.showUnderwear) parts.push(`${ru.name} <small>${Math.round(mu.score * 100)}%</small>`);
+  if (rb && state.showBra) parts.push(`${rb.name} <small>${Math.round(mb.score * 100)}%</small>`);
+  $('#matchName').innerHTML = parts.join(' + ') || '—';
 }
 
 function drawPreview() {
   const c = $('#preview');
   const ctx = c.getContext('2d');
-  const { x, y, w, h } = MATCH_RECT;
+  const bra = state.tab === 'bra';
+  const { x, y, w, h } = bra ? BRA_RECT : MATCH_RECT;
   ctx.clearRect(0, 0, c.width, c.height);
   ctx.globalAlpha = 1;
   ctx.drawImage(skinBody, x, y, w, h, 0, 0, c.width, c.height);
-  ctx.drawImage(genCanvas, x, y, w, h, 0, 0, c.width, c.height);
+  ctx.drawImage(bra ? braCanvas : genCanvas, x, y, w, h, 0, 0, c.width, c.height);
 }
 
 /* ------------------------------------------------------------------ */
 /* export                                                              */
 /* ------------------------------------------------------------------ */
 
-async function exportPng() {
-  const blob = await new Promise((res) => genCanvas.toBlob(res, 'image/png'));
-  const name = `Underwear_${state.design.seed.toString(16).toUpperCase().padStart(8, '0')}.png`;
+async function exportPng(which = 'underwear') {
+  const bra = which === 'bra';
+  const blob = await new Promise((res) => (bra ? braCanvas : genCanvas).toBlob(res, 'image/png'));
+  const name = bra ? `Bra_${hex8(state.bra.seed)}.png` : `Underwear_${hex8(state.design.seed)}.png`;
   if (window.desktop?.savePng) {
     const r = await window.desktop.savePng(name, await blob.arrayBuffer());
     if (r.saved) toast(`Saved ${r.filePath}`);
@@ -297,13 +346,14 @@ function toast(msg) {
 /* panel                                                               */
 /* ------------------------------------------------------------------ */
 
-let regenQueued = false;
-function queueRegen() {
-  if (regenQueued) return;
-  regenQueued = true;
+let regenQueued = null;
+function queueRegen(which = 'underwear') {
+  if (regenQueued) { if (regenQueued !== which) regenQueued = 'both'; return; }
+  regenQueued = which;
   requestAnimationFrame(() => {
-    regenQueued = false;
-    regenerate();
+    const w = regenQueued;
+    regenQueued = null;
+    regenerate(w);
   });
 }
 
@@ -320,7 +370,7 @@ function lockButton(key, onToggle) {
   return b;
 }
 
-function sliderRow({ key, label, lo, hi }, get, set, min = 0, max = 1, step = 0.001, fmt) {
+function sliderRow({ key, label, lo, hi }, get, set, min = 0, max = 1, step = 0.001, fmt, piece = 'underwear') {
   const row = document.createElement('div');
   row.className = 'row';
   row.innerHTML = `
@@ -333,7 +383,7 @@ function sliderRow({ key, label, lo, hi }, get, set, min = 0, max = 1, step = 0.
   input.addEventListener('input', () => {
     set(+input.value);
     show();
-    queueRegen();
+    queueRegen(piece);
   });
   row._sync = () => {
     input.value = get();
@@ -478,19 +528,15 @@ function buildPanel() {
         const v = state.colors.lace;
         state.colors.laceShade = v.map((c) => Math.round(c * 0.8));
       }
-      if (key === 'base') {
-        compose();
-      }
-      queueRegen();
+      queueRegen('underwear');
     });
     syncers.push(() => ($(id).value = rgbToHex(state.colors[key])));
   }
   $('#shuffleColors').addEventListener('click', () => {
     const rnd = mulberry32(newSeed());
-    const base = randomBaseColor(rnd).rgb;
-    state.colors = { base, accent: accentFor(base, rnd), seam: seamFor(base), ...laceFor(base, rnd) };
+    state.colors = paletteFrom(rnd);
     syncPanel();
-    regenerate();
+    regenerate('underwear');
   });
   $('#lockColors').addEventListener('click', (e) => {
     state.colorsLocked = !state.colorsLocked;
@@ -517,6 +563,7 @@ function buildPanel() {
 
   // model options
   $('#optBra').addEventListener('change', (e) => { state.showBra = e.target.checked; compose(); });
+  $('#optUnderwear').addEventListener('change', (e) => { state.showUnderwear = e.target.checked; compose(); });
   $('#optTail').addEventListener('change', (e) => { state.showTail = e.target.checked; viewers.forEach((v) => v.setTailVisible(state.showTail)); });
   $('#optTint').addEventListener('change', (e) => { state.tintMatch = e.target.checked; compose(); });
   $('#optLink').addEventListener('change', (e) => {
@@ -534,11 +581,170 @@ function buildPanel() {
   );
 
   $('#btnRandom').addEventListener('click', randomize);
-  $('#btnExport').addEventListener('click', exportPng);
+  $('#btnExport').addEventListener('click', () => exportPng('underwear'));
+  $('#btnExportBra').addEventListener('click', () => exportPng('bra'));
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
+    if (e.target.tagName === 'SELECT') return;
     if (e.code === 'Space' || e.code === 'KeyR') { e.preventDefault(); randomize(); }
-    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); exportPng(); }
+    if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') { e.preventDefault(); exportPng(state.tab); }
+  });
+
+  // tabs + whole-piece locks
+  document.querySelectorAll('.tab').forEach((t) =>
+    t.addEventListener('click', () => {
+      state.tab = t.dataset.tab;
+      document.querySelectorAll('.tab').forEach((o) => o.classList.toggle('on', o === t));
+      $('#tab-underwear').hidden = state.tab !== 'underwear';
+      $('#tab-bra').hidden = state.tab !== 'bra';
+      $('#texLabel').textContent = `(${state.tab})`;
+      $('#matchKind').textContent = state.tab;
+      renderMatchList();
+      drawPreview();
+    }),
+  );
+  $('#lockUnderwear').addEventListener('click', (e) => { state.keepUnderwear = !state.keepUnderwear; e.currentTarget.classList.toggle('on', state.keepUnderwear); });
+  $('#lockBra').addEventListener('click', (e) => { state.keepBra = !state.keepBra; e.currentTarget.classList.toggle('on', state.keepBra); });
+
+  buildBraPanel();
+}
+
+function checkRow(label, lockSet, lockKey, getOn, setOn, piece, extra = []) {
+  const wrap = document.createElement('div');
+  wrap.className = 'row';
+  const head = document.createElement('div');
+  head.className = 'row-head';
+  head.appendChild(lockButton(lockKey, (on) => (on ? lockSet.add(lockKey) : lockSet.delete(lockKey))));
+  const lab = document.createElement('label');
+  lab.className = 'check';
+  lab.innerHTML = `<input type="checkbox"> ${label}`;
+  const cb = lab.querySelector('input');
+  cb.addEventListener('change', () => { setOn(cb.checked); wrap.classList.toggle('off', !cb.checked); queueRegen(piece); });
+  head.appendChild(lab);
+  wrap.appendChild(head);
+  for (const el of extra) { el.classList.add('sub'); wrap.appendChild(el); }
+  syncers.push(() => { cb.checked = getOn(); wrap.classList.toggle('off', !cb.checked); });
+  return wrap;
+}
+
+function buildBraPanel() {
+  const B = () => state.bra;
+  const shape = $('#braShape');
+  for (const s of BRA_SLIDERS) {
+    const row = sliderRow(s, () => B()[s.key], (v) => (B()[s.key] = v), 0, 1, 0.001, undefined, 'bra');
+    row.querySelector('.row-head').prepend(lockButton(s.key, (on) => (on ? state.braLocks.add(s.key) : state.braLocks.delete(s.key))));
+    shape.appendChild(row);
+    syncers.push(row._sync);
+  }
+  const det = $('#braDetails');
+  const px = (v) => `${v.toFixed(1)} px`;
+  const sl = (cfg, get, set, min, max, step, fmt) => {
+    const r = sliderRow(cfg, get, set, min, max, step, fmt, 'bra');
+    syncers.push(r._sync);
+    return r;
+  };
+
+  // straps
+  const straps = document.createElement('div');
+  straps.className = 'row';
+  const sh = document.createElement('div');
+  sh.className = 'row-head';
+  sh.appendChild(lockButton('straps', (on) => (on ? state.braLocks.add('straps') : state.braLocks.delete('straps'))));
+  sh.insertAdjacentHTML('beforeend', '<label>Straps</label>');
+  straps.appendChild(sh);
+  const sel = document.createElement('select');
+  for (const [v, n] of [['classic', 'Classic'], ['racer', 'Racerback'], ['none', 'Strapless']]) sel.insertAdjacentHTML('beforeend', `<option value="${v}">${n}</option>`);
+  sel.addEventListener('change', () => { B().straps.style = sel.value; queueRegen('bra'); });
+  syncers.push(() => (sel.value = B().straps.style));
+  const selWrap = document.createElement('div');
+  selWrap.className = 'row sub';
+  selWrap.appendChild(sel);
+  straps.appendChild(selWrap);
+  const sw = sl({ label: 'Strap width' }, () => B().straps.width, (v) => (B().straps.width = v), 4, 30, 0.5, px);
+  sw.classList.add('sub');
+  straps.appendChild(sw);
+  det.appendChild(straps);
+
+  det.appendChild(checkRow('Trim (neckline & band)', state.braLocks, 'trim', () => B().trim.on, (v) => (B().trim.on = v), 'bra',
+    [sl({ label: 'Trim thickness' }, () => B().trim.width, (v) => (B().trim.width = v), 2, 12, 0.5, px)]));
+  det.appendChild(checkRow('Band & straps in trim color', state.braLocks, 'bandAccent', () => B().bandAccent.on, (v) => (B().bandAccent.on = v), 'bra'));
+
+  // lace
+  const lsel = document.createElement('select');
+  LACE_STYLES.forEach((n, i) => lsel.insertAdjacentHTML('beforeend', `<option value="${i}">${n}</option>`));
+  lsel.addEventListener('change', () => { B().lace.style = +lsel.value; queueRegen('bra'); });
+  syncers.push(() => (lsel.value = B().lace.style));
+  const lselWrap = document.createElement('div');
+  lselWrap.appendChild(lsel);
+  const where = document.createElement('div');
+  where.className = 'seam-grid flush';
+  for (const [k, label] of [['neckline', 'Neckline'], ['band', 'Band']]) {
+    const l = document.createElement('label');
+    l.className = 'check';
+    l.innerHTML = `<input type="checkbox"> ${label}`;
+    const cb = l.querySelector('input');
+    cb.addEventListener('change', () => { B().lace[k] = cb.checked; queueRegen('bra'); });
+    syncers.push(() => (cb.checked = B().lace[k]));
+    where.appendChild(l);
+  }
+  lselWrap.appendChild(where);
+  det.appendChild(checkRow('Outer trim (lace)', state.braLocks, 'lace', () => B().lace.on, (v) => (B().lace.on = v), 'bra', [
+    lselWrap,
+    sl({ label: 'Lace depth' }, () => B().lace.width, (v) => (B().lace.width = v), 6, 36, 0.5, px),
+    sl({ label: 'Pattern scale', lo: 'fine', hi: 'bold' }, () => B().lace.scale, (v) => (B().lace.scale = v), 0.5, 2, 0.01, (v) => `${v.toFixed(2)}×`),
+  ]));
+
+  // seams
+  const seams = document.createElement('div');
+  seams.className = 'row';
+  const seh = document.createElement('div');
+  seh.className = 'row-head';
+  seh.appendChild(lockButton('seams', (on) => (on ? state.braLocks.add('seams') : state.braLocks.delete('seams'))));
+  seh.insertAdjacentHTML('beforeend', '<label>Faux seams</label>');
+  seams.appendChild(seh);
+  const grid = document.createElement('div');
+  grid.className = 'seam-grid';
+  for (const [k, label] of [['underwire', 'Underwire'], ['vertical', 'Cup (vertical)'], ['horizontal', 'Cup (across)']]) {
+    const l = document.createElement('label');
+    l.className = 'check';
+    l.innerHTML = `<input type="checkbox"> ${label}`;
+    const cb = l.querySelector('input');
+    cb.addEventListener('change', () => { B().seams[k] = cb.checked; queueRegen('bra'); });
+    syncers.push(() => (cb.checked = B().seams[k]));
+    grid.appendChild(l);
+  }
+  seams.appendChild(grid);
+  for (const [cfg, key, min, max, step, fmt] of [
+    [{ label: 'Seam thickness' }, 'width', 1.5, 7, 0.25, px],
+    [{ label: 'Vertical seam position', lo: 'inner', hi: 'outer' }, 'vPos', 0, 1, 0.001],
+    [{ label: 'Across seam height', lo: 'high', hi: 'low' }, 'hPos', 0, 1, 0.001],
+  ]) {
+    const r = sl(cfg, () => B().seams[key], (v) => (B().seams[key] = v), min, max, step, fmt);
+    r.classList.add('sub');
+    seams.appendChild(r);
+  }
+  det.appendChild(seams);
+
+  // colours
+  const syncMatch = () => $('#braColorRow').classList.toggle('disabled', state.braMatchColors);
+  $('#braMatch').addEventListener('change', (e) => { state.braMatchColors = e.target.checked; syncMatch(); syncPanel(); regenerate('bra'); });
+  for (const [id, key] of [['#bBase', 'base'], ['#bAccent', 'accent'], ['#bSeam', 'seam'], ['#bLace', 'lace']]) {
+    $(id).addEventListener('input', (e) => {
+      state.braColors[key] = hexToRgb(e.target.value);
+      if (key === 'lace') state.braColors.laceShade = state.braColors.lace.map((c) => Math.round(c * 0.8));
+      queueRegen('bra');
+    });
+    syncers.push(() => ($(id).value = rgbToHex(braColors()[key])));
+  }
+  syncers.push(syncMatch);
+  $('#shuffleBraColors').addEventListener('click', () => {
+    state.braColors = paletteFrom(mulberry32(newSeed()));
+    syncPanel();
+    regenerate('bra');
+  });
+  $('#lockBraColors').addEventListener('click', (e) => {
+    state.braColorsLocked = !state.braColorsLocked;
+    e.currentTarget.classList.toggle('on', state.braColorsLocked);
   });
 }
 
@@ -549,12 +755,15 @@ function syncPanel() {
 function renderMatchList() {
   const ul = $('#matches');
   ul.innerHTML = '';
-  state.matches.forEach((m, k) => {
+  const bra = state.tab === 'bra';
+  const list = bra ? state.braMatches : state.matches;
+  const src = bra ? braRefs : refs;
+  list.forEach((m, k) => {
     const li = document.createElement('li');
-    li.className = k === state.matchIndex ? 'on' : '';
-    li.innerHTML = `<span>${refs[m.i].name}</span><b>${Math.round(m.score * 100)}%</b>`;
+    li.className = k === (bra ? state.braMatchIndex : state.matchIndex) ? 'on' : '';
+    li.innerHTML = `<span>${src[m.i].name}</span><b>${Math.round(m.score * 100)}%</b>`;
     li.addEventListener('click', () => {
-      state.matchIndex = k;
+      if (bra) state.braMatchIndex = k; else state.matchIndex = k;
       renderMatchList();
       compose();
     });
@@ -570,4 +779,4 @@ boot().catch((e) => {
 });
 
 // exposed for automated checks
-window.__designer = { state, randomize, regenerate, exportPng, get genCanvas() { return genCanvas; }, get viewers() { return viewers; } };
+window.__designer = { state, get braCanvas() { return braCanvas; }, randomize, regenerate, exportPng, get genCanvas() { return genCanvas; }, get viewers() { return viewers; } };

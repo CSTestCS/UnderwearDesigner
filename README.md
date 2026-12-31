@@ -3,12 +3,13 @@
 Windows desktop app that procedurally designs new VRoid underwear-bottom textures
 (2048 × 2048, same layout as the body texture) and previews them on the Mika VRM.
 
-* **Randomize** (Space / R) builds a new design from smooth analytic curves — it does
-  not cut up or combine the reference textures.
-* The left viewport shows the new design on the model with a random skin tone and the
-  supplied bra; the right viewport shows the **nearest of your own textures**
-  (by shape overlap), with the top 5 listed in the side panel.
-* **Export PNG…** (Ctrl+S) saves only the underwear layer as a transparent 2048² PNG.
+* **Randomize** (Space / R) builds a new underwear and bra from smooth analytic
+  curves — it does not cut up or combine the reference textures.
+* The left viewport shows the new set on the model with a random skin tone; the right
+  viewport shows the **nearest of your own textures** (by shape overlap), with the
+  top 5 for the open tab listed in the side panel.
+* **Export underwear PNG…** and **Export bra PNG…** (Ctrl+S exports the open tab) each
+  save one layer as a separate transparent 2048² PNG.
 
 ## Design controls
 
@@ -24,6 +25,25 @@ Windows desktop app that procedurally designs new VRoid underwear-bottom texture
 | Outer trim (lace) | Scallop, Floral, Picot, Ruffle, Eyelash or Zigzag lace sticking out of the leg openings and/or waist onto the skin; depth, pattern scale, colour |
 | Faux seams | front panel, gusset, rear panel, hip; position + thickness |
 | Colors | curated OKLCH palettes (neutrals black→white, pastels, vivid, deep), muddy hues avoided |
+
+### Bra tab
+
+| Control | Meaning |
+|---|---|
+| Cup coverage | minimal (adhesive / half cup) → full cup |
+| Neckline | deep plunge → high centre gore |
+| Cup shape | triangle → rounded |
+| Cup width | narrow → wide |
+| Band width | thin underband → wide (T-shirt / sports) band |
+| Side / back height | band only → high sides and back |
+| Straps | classic, racerback or strapless; width |
+| Trim / band colour / lace / faux seams | neckline & band trim, band and straps in the trim colour, rare lace, underwire and cup seams |
+
+The bra can follow the underwear colors or use its own. **Randomize** makes a new
+underwear and a new bra (use *Keep this underwear* / *Keep this bra* to hold one);
+each has its own export button and is saved as a separate PNG
+(`Underwear_<seed>.png`, `Bra_<seed>.png`). The right viewport shows the nearest of
+your underwear textures together with the nearest of your bra textures.
 
 Each slider has a lock: locked values are kept when you randomize.
 The export dialog reopens in the folder you last exported to.
@@ -56,5 +76,5 @@ npm run dist         # -> release/UnderwearDesigner-1.0.0-portable.exe
 To use a different model, replace `assets/model.vrm` and rerun
 `python3 tools/prepare_assets.py assets/model.vrm assets` and
 `python3 tools/build_remap.py assets/model.vrm assets`.
-Reference textures live in `assets/references/` (any 2048² PNG added there is
+Reference textures live in `assets/references/` (underwear) and `assets/bra_references/` (bras) (any 2048² PNG added there is
 indexed on the next build).

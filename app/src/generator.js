@@ -179,7 +179,7 @@ export function randomDesign(seed, keep = {}) {
       sidePos: rnd(),
     },
     lace: {
-      on: rnd() < 0.3,
+      on: rnd() < 0.07,
       style: Math.floor(rnd() * LACE_STYLES.length),
       width: lerp(10, 28, rnd()),
       scale: lerp(0.75, 1.4, rnd()),
@@ -288,10 +288,16 @@ export function buildGeometry(p, uv) {
   }
   // ---- back side: cubic from the apex to the rear end
   const E = [uE, yE];
-  const lenB = Math.hypot((uE - uP) * HW, yE - yPeak) * 0.45;
-  const th = (thE * Math.PI) / 180;
+  const backW = (uE - uP) * HW, backH = yE - yPeak;
+  const lenB = Math.hypot(backW, backH) * 0.45;
+  // cramped back side (tall drop in little width): let it end steeper and keep a
+  // minimum handle at the apex so it turns smoothly instead of folding.  Roomy
+  // shapes (ratio >= 0.8) are unchanged.
+  const cramp = clamp(1 - backW / (0.8 * backH), 0, 1);
+  const th = (Math.max(thE, lerp(thE, 76, cramp)) * Math.PI) / 180;
   const Q1 = [clamp(uE - (Math.cos(th) * lenB) / HW, uP + 0.01, uE), yE - Math.sin(th) * lenB];
-  const Q2 = [uP + (Q1[0] - uP) * lerp(0.3, 0.65, 1 - round), yPeak];
+  const q2 = (Q1[0] - uP) * lerp(0.3, 0.65, 1 - round);
+  const Q2 = [uP + Math.max(q2, (cramp * 0.6 * backW) / HW), yPeak];
   const A = [uP, yPeak];
   for (let k = 1; k <= STEPS; k++) leg.push(bez(A, Q2, Q1, E, k / STEPS));
   for (let k = 1; k < leg.length; k++) if (leg[k][0] < leg[k - 1][0]) leg[k][0] = leg[k - 1][0];
@@ -583,7 +589,7 @@ function resample(pts, step) {
  * @param phase0  'start' (pattern anchored at the path start) — periods are fitted
  *                so a whole number fits the path, which keeps mirrored/closed loops seamless
  */
-function drawLace(lctx, pts, side, lace, colors, mirror) {
+export function drawLace(lctx, pts, side, lace, colors, mirror) {
   const style = LACE_STYLES[lace.style] || 'Scallop';
   const W = lace.width;
   const prof = PROFILES[style];
@@ -842,8 +848,8 @@ function offsetTop(ctx, g, d) {
 export const MATCH_RECT = { x: 456, y: 720, w: 1136, h: 600, scale: 4 };
 
 /** Downsampled alpha coverage (0..1) of a 2048 texture, for shape matching. */
-export function coverageMask(source) {
-  const { x, y, w, h, scale } = MATCH_RECT;
+export function coverageMask(source, rect = MATCH_RECT) {
+  const { x, y, w, h, scale } = rect;
   const cw = w / scale, ch = h / scale;
   const c = makeCanvas(cw, ch);
   const ctx = c.getContext('2d', { willReadFrequently: true });

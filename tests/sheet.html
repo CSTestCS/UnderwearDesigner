@@ -1,5 +1,6 @@
 <!doctype html><html><body><script type="module">
 import { UVLayout, randomDesign, renderDesign, mulberry32 } from '../app/src/generator.js';
+import { randomBra, renderBra } from '../app/src/bra.js';
 import { randomBaseColor, accentFor, seamFor, laceFor } from '../app/src/color.js';
 async function img(src){const i=new Image();i.src=src;await i.decode();return i;}
 function toCanvas(i){const c=document.createElement('canvas');c.width=i.width;c.height=i.height;c.getContext('2d').drawImage(i,0,0);return c;}
@@ -24,6 +25,30 @@ window.run = async (seeds, overrides, cols=4) => {
     sx.globalAlpha=0.18; sx.drawImage(island,456,700,1136,720,X,Y,cw,ch); sx.globalAlpha=1;
     sx.drawImage(res.virtual, 456,700,1136,720, X, Y, cw, ch);
     sx.fillStyle='#000'; sx.font='13px sans-serif'; sx.fillText(String(seed)+' c'+p.crotch.toFixed(2)+' r'+p.rear.toFixed(2)+' R'+p.rise.toFixed(2)+' L'+p.legShape.toFixed(2)+' s'+p.legShift.toFixed(2)+' w'+p.straightness.toFixed(2)+(p.lace.on?' lace:'+p.lace.style:''),X+4,Y+14);
+  });
+  return sheet.toDataURL('image/png');
+};
+window.runBra = async (seeds, overrides, cols=4) => {
+  const island = toCanvas(await img('../assets/uv_island.png'));
+  const allowed = toCanvas(await img('../assets/uv_allowed.png'));
+  const uv = new UVLayout(island.getContext('2d').getImageData(0,0,2048,2048), allowed, null);
+  const cw=568, ch=250, R=[456,150,1136,500];
+  const sheet=document.createElement('canvas'); sheet.width=cols*cw; sheet.height=Math.ceil(seeds.length/cols)*ch;
+  const sx=sheet.getContext('2d'); sx.fillStyle='#555'; sx.fillRect(0,0,sheet.width,sheet.height);
+  const c=document.createElement('canvas');
+  seeds.forEach((seed,i)=>{
+    const p=randomBra(seed);
+    const o=overrides?.[i]; if(o) for(const k in o){ if(typeof o[k]==='object') Object.assign(p[k],o[k]); else p[k]=o[k]; }
+    const r=mulberry32(seed^0x9e37);
+    const base=randomBaseColor(r).rgb;
+    const colors={base, accent:accentFor(base,r), seam:seamFor(base), ...laceFor(base,r)};
+    renderBra(p, colors, uv, c);
+    const X=(i%cols)*cw, Y=Math.floor(i/cols)*ch;
+    const tmp=document.createElement('canvas'); tmp.width=2048; tmp.height=2048; const tx=tmp.getContext('2d');
+    tx.fillStyle='#e6bea0'; tx.fillRect(0,0,2048,2048); tx.globalCompositeOperation='destination-in'; tx.drawImage(island,0,0); tx.globalCompositeOperation='source-over';
+    tx.drawImage(c,0,0);
+    sx.drawImage(tmp, ...R, X, Y, cw, ch);
+    sx.fillStyle='#fff'; sx.font='12px sans-serif'; sx.fillText(String(seed)+' cov'+p.coverage.toFixed(2)+' pl'+p.plunge.toFixed(2)+' sh'+p.cupShape.toFixed(2)+' w'+p.cupWidth.toFixed(2)+' b'+p.band.toFixed(2)+' s'+p.sides.toFixed(2)+' '+p.straps.style,X+4,Y+14);
   });
   return sheet.toDataURL('image/png');
 };

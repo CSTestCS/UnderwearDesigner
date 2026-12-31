@@ -10,34 +10,70 @@
   <header>
     <div class="brand">Underwear Designer <span id="seed"></span></div>
     <div class="actions">
-      <button id="btnRandom" class="primary" title="Space">Randomize</button>
-      <button id="btnExport" title="Ctrl+S">Export PNG…</button>
+      <button id="btnRandom" class="primary" title="Space — randomizes every piece that isn't kept">Randomize</button>
+      <button id="btnExport" title="Ctrl+S on the Underwear tab">Export underwear PNG…</button>
+      <button id="btnExportBra" title="Ctrl+S on the Bra tab">Export bra PNG…</button>
     </div>
     <div id="status"></div>
   </header>
 
   <main>
     <aside id="panel">
+      <div class="tabs">
+        <button class="tab on" data-tab="underwear">Underwear</button>
+        <button class="tab" data-tab="bra">Bra</button>
+      </div>
+      <div class="tabpane" id="tab-underwear">
+        <div class="piece-lock"><button id="lockUnderwear" class="lock wide" title="Keep the whole underwear when randomizing"><span class="ico"></span> Keep this underwear</button></div>
+        <section>
+          <h2>Shape</h2>
+          <div id="shape"></div>
+        </section>
+        <section>
+          <h2>Details</h2>
+          <div id="details"></div>
+        </section>
+        <section>
+          <h2>Colors</h2>
+          <div class="colors">
+            <label>Fabric <input type="color" id="cBase"></label>
+            <label>Trim / band <input type="color" id="cAccent"></label>
+            <label>Seams <input type="color" id="cSeam"></label>
+            <label>Lace <input type="color" id="cLace"></label>
+          </div>
+          <div class="btns">
+            <button id="shuffleColors">New colors</button>
+            <button id="lockColors" class="lock wide" title="Keep colors when randomizing"><span class="ico"></span> Keep</button>
+          </div>
+        </section>
+      </div>
+      <div class="tabpane" id="tab-bra" hidden>
+        <div class="piece-lock"><button id="lockBra" class="lock wide" title="Keep the whole bra when randomizing"><span class="ico"></span> Keep this bra</button></div>
+        <section>
+          <h2>Shape</h2>
+          <div id="braShape"></div>
+        </section>
+        <section>
+          <h2>Details</h2>
+          <div id="braDetails"></div>
+        </section>
+        <section>
+          <h2>Colors</h2>
+          <label class="check"><input type="checkbox" id="braMatch" checked> Match the underwear colors</label>
+          <div class="colors" id="braColorRow">
+            <label>Fabric <input type="color" id="bBase"></label>
+            <label>Trim / band <input type="color" id="bAccent"></label>
+            <label>Seams <input type="color" id="bSeam"></label>
+            <label>Lace <input type="color" id="bLace"></label>
+          </div>
+          <div class="btns">
+            <button id="shuffleBraColors">New colors</button>
+            <button id="lockBraColors" class="lock wide" title="Keep bra colors when randomizing"><span class="ico"></span> Keep</button>
+          </div>
+        </section>
+      </div>
       <section>
-        <h2>Shape</h2>
-        <div id="shape"></div>
-      </section>
-      <section>
-        <h2>Details</h2>
-        <div id="details"></div>
-      </section>
-      <section>
-        <h2>Colors</h2>
-        <div class="colors">
-          <label>Fabric <input type="color" id="cBase"></label>
-          <label>Trim / band <input type="color" id="cAccent"></label>
-          <label>Seams <input type="color" id="cSeam"></label>
-          <label>Lace <input type="color" id="cLace"></label>
-        </div>
-        <div class="btns">
-          <button id="shuffleColors">New colors</button>
-          <button id="lockColors" class="lock wide" title="Keep colors when randomizing"><span class="ico"></span> Keep</button>
-        </div>
+        <h2>Skin</h2>
         <div class="colors">
           <label>Skin tone <input type="color" id="cSkin"></label>
         </div>
@@ -48,17 +84,18 @@
       </section>
       <section>
         <h2>Preview</h2>
+        <label class="check"><input type="checkbox" id="optUnderwear" checked> Show underwear</label>
         <label class="check"><input type="checkbox" id="optBra" checked> Show bra</label>
         <label class="check"><input type="checkbox" id="optTail"> Show tail</label>
         <label class="check"><input type="checkbox" id="optTint" checked> Tint matched texture with the new color</label>
         <label class="check"><input type="checkbox" id="optLink" checked> Link cameras</label>
       </section>
       <section>
-        <h2>Texture</h2>
+        <h2>Texture <small id="texLabel">(underwear)</small></h2>
         <canvas id="preview" width="568" height="300"></canvas>
       </section>
       <section>
-        <h2>Closest of your textures</h2>
+        <h2>Closest of your <span id="matchKind">underwear</span> textures</h2>
         <ol id="matches"></ol>
       </section>
     </aside>
@@ -75,7 +112,7 @@
       </div>
       <div class="view" id="viewB" data-index="1">
         <div class="view-head">
-          <div><b>Nearest match:</b> <span id="matchName">…</span> <small id="matchScore"></small></div>
+          <div><b>Nearest match:</b> <span id="matchName">…</span></div>
           <div class="cams">
             <button data-view="front">Front</button><button data-view="back">Back</button><button data-view="side">Side</button><button data-view="low">Low</button><button data-view="full">Full</button>
           </div>
