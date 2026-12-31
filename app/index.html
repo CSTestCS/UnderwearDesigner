@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Underwear Designer</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' blob: data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob: data:">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">Underwear Designer <span id="seed"></span></div>
+    <div class="actions">
+      <button id="btnRandom" class="primary" title="Space">Randomize</button>
+      <button id="btnExport" title="Ctrl+S">Export PNG…</button>
+    </div>
+    <div id="status"></div>
+  </header>
+
+  <main>
+    <aside id="panel">
+      <section>
+        <h2>Shape</h2>
+        <div id="shape"></div>
+      </section>
+      <section>
+        <h2>Details</h2>
+        <div id="details"></div>
+      </section>
+      <section>
+        <h2>Colors</h2>
+        <div class="colors">
+          <label>Fabric <input type="color" id="cBase"></label>
+          <label>Trim / band <input type="color" id="cAccent"></label>
+          <label>Seams <input type="color" id="cSeam"></label>
+        </div>
+        <div class="btns">
+          <button id="shuffleColors">New colors</button>
+          <button id="lockColors" class="lock wide" title="Keep colors when randomizing"><span class="ico"></span> Keep</button>
+        </div>
+        <div class="colors">
+          <label>Skin tone <input type="color" id="cSkin"></label>
+        </div>
+        <div class="btns">
+          <button id="newSkin">New skin tone</button>
+          <button id="lockSkin" class="lock wide" title="Keep skin tone when randomizing"><span class="ico"></span> Keep</button>
+        </div>
+      </section>
+      <section>
+        <h2>Preview</h2>
+        <label class="check"><input type="checkbox" id="optBra" checked> Show bra</label>
+        <label class="check"><input type="checkbox" id="optTail"> Show tail</label>
+        <label class="check"><input type="checkbox" id="optTint" checked> Tint matched texture with the new color</label>
+        <label class="check"><input type="checkbox" id="optLink" checked> Link cameras</label>
+      </section>
+      <section>
+        <h2>Texture</h2>
+        <canvas id="preview" width="568" height="300"></canvas>
+      </section>
+      <section>
+        <h2>Closest of your textures</h2>
+        <ol id="matches"></ol>
+      </section>
+    </aside>
+
+    <section id="views">
+      <div class="view" id="viewA" data-index="0">
+        <div class="view-head">
+          <div><b>New design</b></div>
+          <div class="cams">
+            <button data-view="front">Front</button><button data-view="back">Back</button><button data-view="side">Side</button><button data-view="low">Low</button><button data-view="full">Full</button>
+          </div>
+        </div>
+        <div class="stage"></div>
+      </div>
+      <div class="view" id="viewB" data-index="1">
+        <div class="view-head">
+          <div><b>Nearest match:</b> <span id="matchName">…</span> <small id="matchScore"></small></div>
+          <div class="cams">
+            <button data-view="front">Front</button><button data-view="back">Back</button><button data-view="side">Side</button><button data-view="low">Low</button><button data-view="full">Full</button>
+          </div>
+        </div>
+        <div class="stage"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="loading"><div class="spinner"></div><p>Loading…</p></div>
+  <div id="toast"></div>
+  <script type="module" src="dist/bundle.js"></script>
+</body>
+</html>

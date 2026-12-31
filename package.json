@@ -1,0 +1,48 @@
+{
+  "name": "underwear-designer",
+  "productName": "Underwear Designer",
+  "version": "1.0.0",
+  "description": "Procedural VRoid underwear texture designer with 3D preview",
+  "main": "electron/main.js",
+  "author": "CS",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "build:web": "node scripts/build.mjs",
+    "start": "npm run build:web && electron .",
+    "dist": "npm run build:web && electron-builder --win portable --x64",
+    "dist:zip": "npm run build:web && electron-builder --win zip --x64"
+  },
+  "build": {
+    "appId": "com.cs.underweardesigner",
+    "productName": "Underwear Designer",
+    "files": [
+      "electron/**",
+      "app/index.html",
+      "app/style.css",
+      "app/dist/**",
+      "assets/**",
+      "package.json"
+    ],
+    "asar": true,
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "UnderwearDesigner-${version}-portable.exe"
+    }
+  },
+  "devDependencies": {
+    "@pixiv/three-vrm": "^3.7.0",
+    "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
+    "esbuild": "^0.28.2",
+    "three": "^0.170.0"
+  }
+}

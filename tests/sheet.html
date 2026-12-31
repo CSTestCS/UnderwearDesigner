@@ -1,0 +1,27 @@
+<!doctype html><html><body><script type="module">
+import { UVLayout, randomDesign, renderDesign } from '../app/src/generator.js';
+import { randomBaseColor, accentFor, seamFor } from '../app/src/color.js';
+import { mulberry32 } from '../app/src/generator.js';
+async function img(src){const i=new Image();i.src=src;await i.decode();return i;}
+function toCanvas(i){const c=document.createElement('canvas');c.width=i.width;c.height=i.height;c.getContext('2d').drawImage(i,0,0);return c;}
+window.run = async (seeds, overrides) => {
+  const island = toCanvas(await img('../assets/uv_island.png'));
+  const allowed = toCanvas(await img('../assets/uv_allowed.png'));
+  const uv = new UVLayout(island.getContext('2d').getImageData(0,0,2048,2048), allowed);
+  const cols=4, cw=568, ch=300;
+  const sheet=document.createElement('canvas'); sheet.width=cols*cw; sheet.height=Math.ceil(seeds.length/cols)*ch;
+  const sx=sheet.getContext('2d'); sx.fillStyle='#e6bea0'; sx.fillRect(0,0,sheet.width,sheet.height);
+  const c=document.createElement('canvas');
+  seeds.forEach((seed,i)=>{
+    const p=randomDesign(seed, overrides?.[i]||{});
+    const r=mulberry32(seed^0x9e37);
+    const base=randomBaseColor(r).rgb;
+    const colors={base, accent:accentFor(base,r), seam:seamFor(base)};
+    renderDesign(p, colors, uv, c);
+    sx.drawImage(c, 456,720,1136,600, (i%cols)*cw, Math.floor(i/cols)*ch, cw, ch);
+    sx.fillStyle='#000'; sx.font='14px sans-serif'; sx.fillText(String(seed)+' c'+p.crotch.toFixed(2)+' r'+p.rear.toFixed(2)+' R'+p.rise.toFixed(2)+' L'+p.legShape.toFixed(2)+' s'+p.legShift.toFixed(2)+' w'+p.straightness.toFixed(2),(i%cols)*cw+4, Math.floor(i/cols)*ch+14);
+  });
+  return sheet.toDataURL('image/png');
+};
+window.ready=true;
+</script></body></html>

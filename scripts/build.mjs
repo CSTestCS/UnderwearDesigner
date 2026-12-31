@@ -1,0 +1,37 @@
+// Bundles the renderer and writes the reference-texture manifest.
+import { build } from 'esbuild';
+import { readdirSync, writeFileSync, mkdirSync } from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+mkdirSync(path.join(root, 'app/dist'), { recursive: true });
+
+const pretty = (file) =>
+  file
+    .replace(/\.png$/i, '')
+    .replace(/LegoBlack/g, '')
+    .replace(/-edited$/, ' (edited)')
+    .replace(/&/g, ' & ')
+    .replace(/W([A-Z])/g, ' w/ $1')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const refs = readdirSync(path.join(root, 'assets/references'))
+  .filter((f) => f.toLowerCase().endsWith('.png'))
+  .sort()
+  .map((file) => ({ file, name: pretty(file) }));
+writeFileSync(path.join(root, 'app/dist/references.json'), JSON.stringify(refs, null, 1));
+
+await build({
+  entryPoints: [path.join(root, 'app/src/main.js')],
+  bundle: true,
+  format: 'esm',
+  target: 'chrome120',
+  minify: true,
+  sourcemap: false,
+  outfile: path.join(root, 'app/dist/bundle.js'),
+  logLevel: 'info',
+});
+console.log(`references: ${refs.length}`);

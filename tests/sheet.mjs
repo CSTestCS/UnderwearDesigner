@@ -1,0 +1,14 @@
+import { createRequire } from 'module'; const { chromium } = createRequire(import.meta.url)(process.env.PW || 'playwright');
+import { writeFileSync } from 'fs';
+import http from 'http'; import { readFile } from 'fs/promises'; import path from 'path';
+const root = path.resolve(process.argv[2] || '.');
+const types={'.html':'text/html','.js':'text/javascript','.png':'image/png','.vrm':'application/octet-stream','.json':'application/json','.css':'text/css'};
+const srv=http.createServer(async(req,res)=>{try{const p=path.join(root,decodeURIComponent(req.url.split('?')[0]));const b=await readFile(p);res.writeHead(200,{'content-type':types[path.extname(p)]||'application/octet-stream'});res.end(b);}catch(e){res.writeHead(404);res.end();}}).listen(8765);
+const seeds = JSON.parse(process.argv[3]||'[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]');
+const overrides = JSON.parse(process.argv[5]||'null');
+const b=await chromium.launch(); const pg=await b.newPage();
+pg.on('console',m=>console.log('console:',m.text())); pg.on('pageerror',e=>console.log('pageerror:',e.message));
+await pg.goto('http://localhost:8765/tests/sheet.html'); await pg.waitForFunction('window.ready');
+const url=await pg.evaluate(([s,o])=>window.run(s,o),[seeds,overrides]);
+writeFileSync(process.argv[4]||'sheet.png', Buffer.from(url.split(',')[1],'base64'));
+await b.close(); srv.close();
