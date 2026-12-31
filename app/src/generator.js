@@ -1091,12 +1091,13 @@ let _ext = null, _lace = null;
  * @returns {{canvas, geometry, virtual}}
  */
 export function renderDesign(p, colors, uv, canvas, lib = {}) {
-  canvas.width = TEX;
-  canvas.height = TEX;
+  if (canvas.width !== TEX) canvas.width = TEX;      // resizing reallocates: only when needed
+  if (canvas.height !== TEX) canvas.height = TEX;
   _ext = _ext || makeCanvas(TEX, TEX);
   _lace = _lace || makeCanvas(TEX, TEX);
-  const ctx = _ext.getContext('2d', { willReadFrequently: true });
-  const lctx = _lace.getContext('2d');
+  // GPU-backed: nothing reads these back except the lace remap (lace only)
+  const ctx = _ext.getContext('2d');
+  const lctx = _lace.getContext('2d', { willReadFrequently: true });
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
   ctx.clearRect(0, 0, TEX, TEX);
@@ -1183,58 +1184,68 @@ export function renderDesign(p, colors, uv, canvas, lib = {}) {
       drawLace(lctx, half, -1, lace, laceColors, true);
     }
   }
-  ctx.globalCompositeOperation = 'destination-over';
-  ctx.drawImage(_lace, 0, 0);
+  if (lace.on) {
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.drawImage(_lace, 0, 0);
+  }
   ctx.globalCompositeOperation = 'source-over';
 
-  composeOutput(_ext, _lace, uv, canvas);
+  composeOutput(_ext, lace.on ? _lace : null, uv, canvas);
   return { canvas, geometry: g, virtual: _ext };
 }
 
-/** hip island: copy the virtual plane; legs: sample it through the 3D remap. */
+/** hip island: copy the virtual plane; legs: sample the lace through the 3D remap. */
+let _legImg, _legC, _legDirty = false;
 function composeOutput(ext, laceCanvas, uv, out) {
-  const ectx = ext.getContext('2d', { willReadFrequently: true });
-  const s = ectx.getImageData(0, 0, TEX, TEX).data;
-  const octx = out.getContext('2d', { willReadFrequently: true });
-  const dst = octx.createImageData(TEX, TEX);
-  const d = dst.data;
-  const A = uv.allowedA;
-  for (let i = 0, n = TEX * TEX; i < n; i++) {
-    const a = A[i];
-    if (!a) continue;
-    const o = i * 4;
-    d[o] = s[o]; d[o + 1] = s[o + 1]; d[o + 2] = s[o + 2]; d[o + 3] = s[o + 3];
-  }
+  // island + gutter: a GPU mask instead of a per-pixel copy
+  const octx = out.getContext('2d');
+  octx.setTransform(1, 0, 0, 1, 0, 0);
+  octx.globalCompositeOperation = 'copy';
+  octx.drawImage(ext, 0, 0);
+  octx.globalCompositeOperation = 'destination-in';
+  octx.drawImage(uv.allowed, 0, 0);
+  octx.globalCompositeOperation = 'source-over';
   // legs only ever receive lace (never fabric, trims or seams)
-  if (uv.remapIdx && laceCanvas) {
-    const s = laceCanvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, TEX, TEX).data;
-    const RI = uv.remapIdx, RX = uv.remapX, RY = uv.remapY;
-    for (let k = 0; k < RI.length; k++) {
-      const x = RX[k] - 0.5, y = RY[k] - 0.5;
-      if (x < 0 || y < 0 || x >= TEX - 1 || y >= TEX - 1) continue;
-      const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0;
-      if (uv.islandA[Math.round(RY[k]) * TEX + Math.round(RX[k])]) continue;   // lace tucked under the fabric
-      // premultiplied bilinear
-      let r = 0, gg = 0, b = 0, a = 0;
-      for (let j = 0; j < 4; j++) {
-        const xx = x0 + (j & 1), yy = y0 + (j >> 1);
-        const w = ((j & 1) ? fx : 1 - fx) * ((j >> 1) ? fy : 1 - fy);
-        const o = (yy * TEX + xx) * 4;
-        const aw = s[o + 3] * w;
-        r += s[o] * aw; gg += s[o + 1] * aw; b += s[o + 2] * aw; a += aw;
-      }
-      if (a < 1) continue;
-      const o = RI[k] * 4;
-      d[o] = r / a; d[o + 1] = gg / a; d[o + 2] = b / a; d[o + 3] = a;
-    }
-    const GI = uv.gutIdx, GS = uv.gutSrc;
-    for (let k = 0; k < GI.length; k++) {
-      const o = GI[k] * 4, so = RI[GS[k]] * 4;
-      if (d[o + 3]) continue;
-      d[o] = d[so]; d[o + 1] = d[so + 1]; d[o + 2] = d[so + 2]; d[o + 3] = d[so + 3];
-    }
+  if (!uv.remapIdx || !laceCanvas) return;
+  _legC = _legC || makeCanvas(TEX, TEX);
+  const lg = _legC.getContext('2d');
+  _legImg = _legImg || lg.createImageData(TEX, TEX);
+  const d = _legImg.data;
+  if (_legDirty) {
+    for (const k of uv.remapIdx) d[k * 4 + 3] = 0;
+    for (const k of uv.gutIdx) d[k * 4 + 3] = 0;
   }
-  octx.putImageData(dst, 0, 0);
+  _legDirty = true;
+  const s = laceCanvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, TEX, TEX).data;
+  const RI = uv.remapIdx, RX = uv.remapX, RY = uv.remapY;
+  for (let k = 0; k < RI.length; k++) {
+    const x = RX[k] - 0.5, y = RY[k] - 0.5;
+    if (x < 0 || y < 0 || x >= TEX - 1 || y >= TEX - 1) continue;
+    const x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0;
+    if (uv.islandA[Math.round(RY[k]) * TEX + Math.round(RX[k])]) continue;   // lace tucked under the fabric
+    // premultiplied bilinear
+    let r = 0, gg = 0, b = 0, a = 0;
+    for (let j = 0; j < 4; j++) {
+      const xx = x0 + (j & 1), yy = y0 + (j >> 1);
+      const w = ((j & 1) ? fx : 1 - fx) * ((j >> 1) ? fy : 1 - fy);
+      const o = (yy * TEX + xx) * 4;
+      const aw = s[o + 3] * w;
+      r += s[o] * aw; gg += s[o + 1] * aw; b += s[o + 2] * aw; a += aw;
+    }
+    if (a < 1) continue;
+    const o = RI[k] * 4;
+    d[o] = r / a; d[o + 1] = gg / a; d[o + 2] = b / a; d[o + 3] = a;
+  }
+  const GI = uv.gutIdx, GS = uv.gutSrc;
+  for (let k = 0; k < GI.length; k++) {
+    const o = GI[k] * 4, so = RI[GS[k]] * 4;
+    if (d[o + 3]) continue;
+    d[o] = d[so]; d[o + 1] = d[so + 1]; d[o + 2] = d[so + 2]; d[o + 3] = d[so + 3];
+  }
+  lg.putImageData(_legImg, 0, 0);
+  octx.globalCompositeOperation = 'destination-over';     // the island keeps priority in the gutter
+  octx.drawImage(_legC, 0, 0);
+  octx.globalCompositeOperation = 'source-over';
 }
 
 // path parallel to the waist line, `d` pixels inside the fabric

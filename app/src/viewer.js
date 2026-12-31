@@ -52,15 +52,24 @@ export class Viewer {
     this.clock = new THREE.Clock();
     this.onCameraChange = null;
     this.controls.addEventListener('change', () => {
+      this.invalidate();
       if (!this._syncing && this.onCameraChange) this.onCameraChange(this);
     });
+    // render on demand: keep drawing for a moment after any change so spring
+    // bones (hair) settle, then stop until something changes again
+    this.awake = 0;
 
     new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
     this.renderer.setAnimationLoop(() => this.frame());
   }
 
+  invalidate(frames = 120) {
+    this.awake = Math.max(this.awake, frames);
+  }
+
   resize() {
+    this.invalidate();
     const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
     this.renderer.setSize(w, h, false);
     this.renderer.domElement.style.width = '100%';
@@ -74,6 +83,7 @@ export class Viewer {
     this.camera.position.set(...v.pos);
     this.controls.target.set(...v.target);
     this.controls.update();
+    this.invalidate?.();
   }
 
   copyCameraFrom(other) {
@@ -82,6 +92,7 @@ export class Viewer {
     this.controls.target.copy(other.controls.target);
     this.controls.update();
     this._syncing = false;
+    this.invalidate();
   }
 
   async load(arrayBuffer) {
@@ -92,6 +103,7 @@ export class Viewer {
     VRMUtils.rotateVRM0(vrm);
     this.vrm = vrm;
     this.scene.add(vrm.scene);
+    this.invalidate();
     vrm.scene.traverse((o) => {
       if (o.isMesh) o.frustumCulled = false;
     });
@@ -166,6 +178,7 @@ export class Viewer {
     ctx.clearRect(0, 0, 2048, 2048);
     for (const l of layers) if (l) ctx.drawImage(l, 0, 0, 2048, 2048);
     this.bodyTex.needsUpdate = true;
+    this.invalidate(2);
   }
 
   setFace(source) {
@@ -174,15 +187,19 @@ export class Viewer {
     ctx.clearRect(0, 0, this.faceCanvas.width, this.faceCanvas.height);
     ctx.drawImage(source, 0, 0, this.faceCanvas.width, this.faceCanvas.height);
     this.faceTex.needsUpdate = true;
+    this.invalidate(2);
   }
 
   setTailVisible(v) {
     for (const m of this.tailMeshes || []) m.visible = v;
+    this.invalidate(2);
   }
 
   frame() {
     const dt = Math.min(this.clock.getDelta(), 0.05);
-    this.controls.update();
+    this.controls.update();           // damping: fires 'change' while still gliding
+    if (this.awake <= 0) return;
+    this.awake--;
     if (this.vrm) this.vrm.update(dt);
     this.renderer.render(this.scene, this.camera);
   }

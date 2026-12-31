@@ -310,22 +310,38 @@ function randomize() {
 
 const braColors = () => (state.braMatchColors ? state.colors : state.braColors);
 
-function regenerate(which = 'both') {
+let lastBraKey = '';
+let matchTimer = 0;
+function regenerate(which = 'both', { immediateMatch = true } = {}) {
   const t0 = performance.now();
+  let changed = false;
   if (which !== 'bra') {
     const res = renderDesign(state.design, state.colors, uv, genCanvas, { prints });
     state.cut = cutName(state.design, res.geometry, uv);
     $('#cutName').textContent = state.cut;
     $('#viewCut').textContent = '· ' + state.cut;
-    findMatches();
+    changed = true;
   }
-  if (which !== 'underwear' || state.braMatchColors) {
+  // the bra only needs redrawing when it changed, or when it borrows colours that changed
+  const braKey = JSON.stringify([state.bra, braColors()]);
+  let braChanged = false;
+  if (which !== 'underwear' || braKey !== lastBraKey) {
     renderBra(state.bra, braColors(), uv, braCanvas);
-    findBraMatches();
+    lastBraKey = braKey;
+    braChanged = true;
   }
-  compose();
+  composeMain();
   drawPreview();
   $('#seed').textContent = `#${hex8(state.design.seed)} · bra #${hex8(state.bra.seed)}`;
+  // matching + the matched (tinted) reference: deferred while sliders are being dragged
+  const doMatch = () => {
+    if (changed) findMatches();
+    if (braChanged) findBraMatches();
+    compose();
+  };
+  clearTimeout(matchTimer);
+  if (immediateMatch) doMatch();
+  else matchTimer = setTimeout(doMatch, 180);
   console.debug('regen ms', Math.round(performance.now() - t0));
 }
 
@@ -368,21 +384,42 @@ async function refBitmap(r) {
 }
 
 let composeToken = 0;
+function composeMain() {
+  viewers[0].setBodyLayers([skinBody, state.showUnderwear ? genCanvas : null, state.showBra ? braCanvas : null]);
+}
+
+// tinted copies of matched references, keyed by reference + tint
+const tintCache = new Map();
+function tinted(r, bmp, factor) {
+  const key = r.name + '|' + factor.map((v) => v.toFixed(3)).join(',');
+  let c = tintCache.get(key);
+  if (!c) {
+    c = recolorMultiply(bmp, canvas(bmp.width, bmp.height), factor);
+    tintCache.set(key, c);
+    if (tintCache.size > 8) tintCache.delete(tintCache.keys().next().value);
+  }
+  return c;
+}
+
+let lastMatchKey = '';
 async function compose() {
   const token = ++composeToken;
-  const uw = state.showUnderwear ? genCanvas : null;
-  const br = state.showBra ? braCanvas : null;
-  viewers[0].setBodyLayers([skinBody, uw, br]);
+  composeMain();
   const mu = state.matches[state.matchIndex], mb = state.braMatches[state.braMatchIndex];
   const ru = mu && refs[mu.i], rb = mb && braRefs[mb.i];
   const [bu, bb] = await Promise.all([ru ? refBitmap(ru) : null, rb ? refBitmap(rb) : null]);
   if (token !== composeToken) return;
   let lu = state.showUnderwear ? bu : null, lb = state.showBra ? bb : null;
   if (state.tintMatch) {
-    if (lu) lu = recolorMultiply(bu, refTintCanvas, tintFactor(state.colors));
-    if (lb) lb = recolorMultiply(bb, braRefTintCanvas, tintFactor(braColors()));
+    if (lu) lu = tinted(ru, bu, tintFactor(state.colors));
+    if (lb) lb = tinted(rb, bb, tintFactor(braColors()));
   }
-  viewers[1].setBodyLayers([skinBody, lu, lb]);
+  // skip the texture upload when the matched view is unchanged
+  const key = [ru?.name, rb?.name, state.showUnderwear, state.showBra, state.tintMatch, lu && tintFactor(state.colors).join(), lb && tintFactor(braColors()).join(), state.skin.join()].join('|');
+  if (key !== lastMatchKey) {
+    viewers[1].setBodyLayers([skinBody, lu, lb]);
+    lastMatchKey = key;
+  }
   const parts = [];
   if (ru && state.showUnderwear) parts.push(`${ru.name} <small>${Math.round(mu.score * 100)}%</small>`);
   if (rb && state.showBra) parts.push(`${rb.name} <small>${Math.round(mb.score * 100)}%</small>`);
@@ -441,7 +478,7 @@ function queueRegen(which = 'underwear') {
   requestAnimationFrame(() => {
     const w = regenQueued;
     regenQueued = null;
-    regenerate(w);
+    regenerate(w, { immediateMatch: false });
   });
 }
 

@@ -247,9 +247,9 @@ let _lace = null;
  * @returns {{canvas, geometry}}
  */
 export function renderBra(p, colors, uv, canvas) {
-  canvas.width = TEX;
-  canvas.height = TEX;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (canvas.width !== TEX) canvas.width = TEX;
+  if (canvas.height !== TEX) canvas.height = TEX;
+  const ctx = canvas.getContext('2d');
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalCompositeOperation = 'source-over';
   ctx.clearRect(0, 0, TEX, TEX);
