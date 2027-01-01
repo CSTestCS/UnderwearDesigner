@@ -8,7 +8,7 @@ import {
 import { preparePrint } from './prints.js';
 import { prepareDecal } from './decals.js';
 import { BRANDS, brandOf, applyBrand, applyBrandBra, applyBrandSocks, brandColors } from './brands.js';
-import { randomBra, renderBra, BRA_RECT } from './bra.js';
+import { randomBra, renderBra, braName, BRA_RECT } from './bra.js';
 import { randomSocks, renderSocks, sockName, sockPalette, setFootMask, setGarterSeam, SOCK_RECT } from './socks.js';
 
 const $ = (s) => document.querySelector(s);
@@ -520,7 +520,10 @@ function regenerate(which = 'both', { immediateMatch = true } = {}) {
   const braKey = JSON.stringify([state.bra, braColors(), brand, prints.length, decals.length]);
   let braChanged = false;
   if (which === 'both' || which === 'bra' || braKey !== lastBraKey) {
-    renderBra(applyBrandBra(state.bra, brand, state.bra.seed), braColors(), uv, braCanvas, lib);
+    const effBra = applyBrandBra(state.bra, brand, state.bra.seed);
+    renderBra(effBra, braColors(), uv, braCanvas, lib);
+    state.braName = (brand === 'none' ? '' : brandOf(brand).name + ' ') + braName(effBra);
+    $('#braName').textContent = state.braName;
     lastBraKey = braKey;
     braChanged = true;
   }
@@ -670,7 +673,8 @@ async function exportPng(which = 'underwear') {
   const brandName = state.design.brand && state.design.brand !== 'none' ? brandOf(state.design.brand).name + ' ' : '';
   const camel = (brandName + (state.cut || 'Underwear')).replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join('');
   const sockCamel = (state.sockName || 'Socks').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join('');
-  const name = bra ? `Bra_${hex8(state.bra.seed)}.png` : socks ? `${sockCamel}_${hex8(state.socks.seed)}.png` : `${camel}_${hex8(state.design.seed)}.png`;
+  const braCamel = (state.braName || 'Bra').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join('');
+  const name = bra ? `${braCamel}_${hex8(state.bra.seed)}.png` : socks ? `${sockCamel}_${hex8(state.socks.seed)}.png` : `${camel}_${hex8(state.design.seed)}.png`;
   if (window.desktop?.savePng) {
     const r = await window.desktop.savePng(name, await blob.arrayBuffer());
     if (r.saved) toast(`Saved ${r.filePath}`);

@@ -414,3 +414,21 @@ export function renderBra(p, colors, uv, canvas, lib = {}) {
   ctx.globalCompositeOperation = 'source-over';
   return { canvas, geometry: g };
 }
+
+/** Style name from the finished parameters, in the references' naming. */
+export function braName(p) {
+  let n;
+  if (p.length > 0.6) n = 'Camisole';
+  else if (p.length > 0.15) n = 'Longline Bra';
+  else if (p.straps.style === 'none') n = p.coverage < 0.2 ? 'Adhesive Bra' : 'Strapless Bra';
+  else if (p.straps.style === 'racer') n = p.band > 0.7 ? 'Sports Bra' : 'Racerback Bra';
+  else if (p.band > 0.82) n = 'Sports Bra';
+  else if (p.plunge < 0.22) n = 'Plunge Bra';
+  else if (p.cupShape < 0.3) n = p.band < 0.2 && !p.seams.underwire ? 'Bikini Bra' : 'Triangle Bra';
+  else if (p.coverage < 0.3) n = 'Half Cup Bra';
+  else if (p.coverage < 0.5 && p.plunge > 0.55) n = 'Balconette Bra';
+  else if (p.coverage > 0.78) n = 'Full Cup Bra';
+  else n = p.seams.underwire ? 'T-Shirt Bra' : 'Wireless Bra';
+  const pre = p.lace.on ? 'Lace-Trim ' : p.trim.on ? 'Trimmed ' : '';
+  return pre + n;
+}

@@ -71,10 +71,15 @@ The panel names the cut (Thong, Tanga, Cheeky, Brazilian Briefs, Hipsters, Frenc
 | Trim / band colour / lace / faux seams | neckline & band trim, band and straps in the trim colour, rare lace, underwire and cup seams |
 | Print / Decal | same print and decal library as the underwear (straps stay plain) |
 
+The bra is named from its finished shape in the references' naming (Plunge, Half Cup,
+Balconette, Full Cup, T-Shirt, Wireless, Triangle, Bikini, Racerback, Sports, Strapless,
+Adhesive, Longline, Camisole), with Lace-Trim / Trimmed and the brand in front, e.g.
+*Signature Trimmed Plunge Bra*, and exported under that name.
+
 The bra can follow the underwear colors or use its own. **Randomize** makes a new
 underwear and a new bra (use *Keep this underwear* / *Keep this bra* to hold one);
 each has its own export button and is saved as a separate PNG
-(`Underwear_<seed>.png`, `Bra_<seed>.png`). The right viewport shows the nearest of
+(named after the cut / style, e.g. `SignatureCheekyHipsters_<seed>.png`, `SignatureTrimmedPlungeBra_<seed>.png`). The right viewport shows the nearest of
 your underwear textures together with the nearest of your bra textures.
 
 ### Socks tab
