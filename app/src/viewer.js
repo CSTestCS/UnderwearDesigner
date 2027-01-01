@@ -115,6 +115,7 @@ export class Viewer {
       this.faceTex?.dispose();
     }
     this.bodyMat = this.faceMat = null;
+    const bodyMats = [], faceMats = [];
     this.faceCanvas = this.faceTex = null;
     VRMUtils.rotateVRM0(vrm);
     this.vrm = vrm;
@@ -132,10 +133,15 @@ export class Viewer {
         const n = m.name || '';
         if (HIDE.test(n)) o.visible = false;
         if (/FoxTail/i.test(n)) this.tailMeshes.push(o);
-        if (/Body_00_SKIN/i.test(n)) this.bodyMat = m;
-        if (/Face_00_SKIN/i.test(n)) this.faceMat = m;
+        // models with outlines carry an extra "(Outline)" copy of each material:
+        // every copy gets the composited texture, the main one supplies the original
+        if (/Body_00_SKIN/i.test(n)) bodyMats.push(m);
+        if (/Face_00_SKIN/i.test(n)) faceMats.push(m);
       }
     });
+    const main = (ms) => ms.find((m) => !/Outline/i.test(m.name || '')) || ms[0] || null;
+    this.bodyMat = main(bodyMats);
+    this.faceMat = main(faceMats);
     if (!this.bodyMat) throw new Error('Body skin material not found in the VRM');
 
     // relaxed A-pose so the arms don't hide the hips
@@ -159,9 +165,12 @@ export class Viewer {
     this.bodyCanvas = document.createElement('canvas');
     this.bodyCanvas.width = this.bodyCanvas.height = 2048;
     this.bodyTex = this._makeTex(this.bodyCanvas, this.bodyMat.map);
-    this.bodyMat.map = this.bodyTex;
-    if ('shadeMultiplyTexture' in this.bodyMat) this.bodyMat.shadeMultiplyTexture = this.bodyTex;
-    this.bodyMat.needsUpdate = true;
+    for (const m of bodyMats) {
+      if (!m.map) continue;
+      m.map = this.bodyTex;
+      if ('shadeMultiplyTexture' in m) m.shadeMultiplyTexture = this.bodyTex;
+      m.needsUpdate = true;
+    }
 
     if (this.faceMat && this.faceMat.map) {
       const img = this.faceMat.map.image;
@@ -169,9 +178,12 @@ export class Viewer {
       this.faceCanvas.width = img.width;
       this.faceCanvas.height = img.height;
       this.faceTex = this._makeTex(this.faceCanvas, this.faceMat.map);
-      this.faceMat.map = this.faceTex;
-      if ('shadeMultiplyTexture' in this.faceMat) this.faceMat.shadeMultiplyTexture = this.faceTex;
-      this.faceMat.needsUpdate = true;
+      for (const m of faceMats) {
+        if (!m.map) continue;
+        m.map = this.faceTex;
+        if ('shadeMultiplyTexture' in m) m.shadeMultiplyTexture = this.faceTex;
+        m.needsUpdate = true;
+      }
     }
     return gltf;
   }
