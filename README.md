@@ -107,6 +107,11 @@ both viewports, until the app closes or you load another. Nothing is saved or
 adjusted for that model; it is only a preview (it needs VRoid's usual
 `Body_00_SKIN` body material, otherwise Mika stays).
 
+**Load pose (.fbx)…** poses both preview models with a Mixamo animation (download it
+from Mixamo as *FBX Binary*; "Without Skin" is fine). Pick the moment with **Pose
+frame**, or tick **Play animation**; **A-pose** goes back to the default. The pose
+stays when you load another preview model, and is not saved.
+
 Each slider has a lock: locked values are kept when you randomize.
 The export dialog reopens in the folder you last exported to.
 

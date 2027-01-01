@@ -7,6 +7,7 @@ import {
 } from './color.js';
 import { preparePrint } from './prints.js';
 import { prepareDecal } from './decals.js';
+import { mixamoClip } from './mixamo.js';
 import { BRANDS, brandOf, applyBrand, applyBrandBra, applyBrandSocks, brandColors } from './brands.js';
 import { randomBra, renderBra, braName, BRA_RECT } from './bra.js';
 import { randomSocks, renderSocks, sockName, sockPalette, setFootMask, setGarterSeam, SOCK_RECT } from './socks.js';
@@ -140,6 +141,7 @@ const SLIDERS = [
 ];
 
 let prints = [], swatches = [], decals = [], brandLib = {};
+let applyPoseAfterModel = () => {};
 let sockRefs = [], sockCanvas, garterCanvas, sockFull;
 let uv, viewers, refs = [], braRefs = [], genCanvas, braCanvas, skinBody, skinFace, skinBase, refTintCanvas, braRefTintCanvas;
 
@@ -954,6 +956,74 @@ function buildPanel() {
   $('#optBra').addEventListener('change', (e) => { state.showBra = e.target.checked; compose(); });
   $('#optSocks').addEventListener('change', (e) => { state.showSocks = e.target.checked; compose(); });
   $('#optUnderwear').addEventListener('change', (e) => { state.showUnderwear = e.target.checked; compose(); });
+  // pose from a Mixamo .fbx (this session only)
+  const pose = { buf: null, name: '', duration: 0, t: 0, playing: false };
+  const poseLabel = () => ($('#poseTimeVal').textContent = `${pose.t.toFixed(2)} s / ${pose.duration.toFixed(2)} s`);
+  const applyPose = () => {
+    if (!pose.buf) return;
+    for (const v of viewers) {
+      const clip = mixamoClip(pose.buf, v.vrm);
+      pose.duration = clip.duration;
+      v.setPoseClip(clip, pose.t, pose.playing);
+    }
+    poseLabel();
+  };
+  applyPoseAfterModel = () => { try { applyPose(); } catch (e) { console.error(e); } };
+  const fbxInput = document.createElement('input');
+  fbxInput.type = 'file';
+  fbxInput.accept = '.fbx';
+  $('#loadPose').addEventListener('click', () => fbxInput.click());
+  fbxInput.addEventListener('change', async () => {
+    const f = fbxInput.files[0];
+    fbxInput.value = '';
+    if (!f) return;
+    const old = { ...pose };
+    try {
+      pose.buf = await f.arrayBuffer();
+      pose.t = 0;
+      applyPose();
+      pose.name = f.name.replace(/\.fbx$/i, '');
+      $('#poseName').textContent = `Pose: ${pose.name}`;
+      $('#poseRow').hidden = false;
+      $('#poseTime').max = String(pose.duration || 1);
+      $('#poseTime').step = String(Math.max(0.001, (pose.duration || 1) / 1000));
+      $('#poseTime').value = '0';
+      poseLabel();
+    } catch (e) {
+      console.error(e);
+      Object.assign(pose, old);
+      if (pose.buf) applyPoseAfterModel(); else viewers.forEach((v) => v.clearPose());
+      toast(`Could not use ${f.name}: ${/FBX|parse|version|Unknown format/i.test(e.message) ? 'not a readable .fbx file' : e.message}`);
+    }
+  });
+  $('#poseTime').addEventListener('input', (e) => {
+    pose.t = +e.target.value;
+    viewers.forEach((v) => v.setPoseTime(pose.t));
+    poseLabel();
+  });
+  $('#posePlay').addEventListener('change', (e) => {
+    pose.playing = e.target.checked;
+    viewers.forEach((v) => v.setPlaying(pose.playing));
+    // keep the slider in step with the animation while it plays
+    const tick = () => {
+      if (!pose.playing || !viewers[0].action) return;
+      pose.t = viewers[0].action.time % (pose.duration || 1);
+      $('#poseTime').value = String(pose.t);
+      poseLabel();
+      requestAnimationFrame(tick);
+    };
+    if (pose.playing) requestAnimationFrame(tick);
+    else viewers.forEach((v) => v.setPoseTime(pose.t));
+  });
+  $('#resetPose').addEventListener('click', () => {
+    pose.buf = null;
+    pose.playing = false;
+    $('#posePlay').checked = false;
+    $('#poseRow').hidden = true;
+    $('#poseName').textContent = 'Default A-pose';
+    viewers.forEach((v) => v.clearPose());
+  });
+
   // preview another VRoid model (this session only; nothing is saved)
   const vrmInput = document.createElement('input');
   vrmInput.type = 'file';
@@ -970,6 +1040,7 @@ function buildPanel() {
       const buf = await f.arrayBuffer();
       await Promise.all(viewers.map((v) => v.load(buf)));
       viewers.forEach((v) => v.setTailVisible(state.showTail));
+      applyPoseAfterModel();
       const k = (viewers[0].origBody.width || 2048) / 2048;      // body textures may be any size
       skinBase = averageColor(viewers[0].origBody, 960 * k, 560 * k, Math.round(128 * k), Math.round(160 * k));
       applySkin();

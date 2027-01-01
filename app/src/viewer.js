@@ -144,8 +144,18 @@ export class Viewer {
     this.faceMat = main(faceMats);
     if (!this.bodyMat) throw new Error('Body skin material not found in the VRM');
 
-    // relaxed A-pose so the arms don't hide the hips
+    this.mixer = null;
+    this.action = null;
+    this.playing = false;
+    this.applyAPose();
+    return this._finishLoad(gltf, vrm, bodyMats, faceMats);
+  }
+
+  /** Relaxed A-pose so the arms don't hide the hips (the default pose). */
+  applyAPose() {
+    const vrm = this.vrm;
     const h = vrm.humanoid;
+    h.resetNormalizedPose();
     const rot = (bone, x, y, z) => {
       const n = h.getNormalizedBoneNode(bone);
       if (n) n.rotation.set(x, y, z);
@@ -157,6 +167,35 @@ export class Viewer {
     rot('leftUpperLeg', 0, 0, 0.05);
     rot('rightUpperLeg', 0, 0, -0.05);
     vrm.update(0);
+    this.invalidate();
+  }
+
+  /** Pose from an animation clip on the normalized rig; t = time in seconds. */
+  setPoseClip(clip, t = 0, playing = false) {
+    this.mixer?.stopAllAction();
+    this.vrm.humanoid.resetNormalizedPose();
+    this.mixer = new THREE.AnimationMixer(this.vrm.scene);
+    this.action = this.mixer.clipAction(clip);
+    this.action.play();
+    this.playing = playing;
+    this.setPoseTime(t);
+  }
+  setPoseTime(t) {
+    if (!this.action) return;
+    this.action.time = t;
+    this.mixer.update(0);
+    this.vrm.update(0);
+    this.invalidate();
+  }
+  setPlaying(on) { this.playing = on && !!this.action; this.invalidate(); }
+  clearPose() {
+    this.mixer?.stopAllAction();
+    this.mixer = this.action = null;
+    this.playing = false;
+    this.applyAPose();
+  }
+
+  _finishLoad(gltf, vrm, bodyMats, faceMats) {
 
     this.origBody = this.bodyMat.map.image;
     this.origFace = this.faceMat && this.faceMat.map ? this.faceMat.map.image : null;
@@ -226,6 +265,7 @@ export class Viewer {
   frame() {
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.controls.update();           // damping: fires 'change' while still gliding
+    if (this.playing && this.mixer) { this.mixer.update(dt); this.awake = Math.max(this.awake, 2); }
     if (this.awake <= 0) return;
     this.awake--;
     if (this.vrm) this.vrm.update(dt);
