@@ -62,8 +62,43 @@ export function randomSocks(seed, keep = {}) {
     print: { on: rnd() < 0.08, pick: rnd(), scale: lerp(0.2, 0.6, rnd()), ox: rnd(), oy: rnd(), swap: rnd() < 0.4, tonal: rnd() < 0.3, strength: rnd() },
     decal: { on: rnd() < 0.08, pick: rnd(), anchor: rnd(), scale: lerp(0.8, 1.2, rnd()), tint: true },
   };
+  Object.assign(p.garter, randomGarter(seed, thigh && !garter && rnd() < 0.12));
+  if (!p.garter.on && p.garter.style === 'thigh') p.garter.on = true;
   for (const k of Object.keys(keep)) if (keep[k] !== undefined) p[k] = structuredClone(keep[k]);
   return p;
+}
+
+/** Garter shape variety (its own random stream). thighOnly: a bridal-style thigh garter. */
+export function randomGarter(seed, thighOnly = false) {
+  const r = mulberry32(seed ^ 0x51ed270b);
+  const pick = (arr) => arr[Math.floor(r() * arr.length)];
+  const wide = r() < 0.25;
+  return {
+    style: thighOnly ? 'thigh' : 'belt',
+    rise: r(),                                   // belt height on the hips
+    width: wide ? lerp(45, 100, r()) : lerp(8, 34, r()),
+    dipTop: r() < 0.5 ? 0 : r(),                 // V at the front of the upper edge
+    dipBot: r() < 0.4 ? 0 : r(),                 // V / point at the front of the lower edge
+    scallop: r() < 0.25 ? lerp(4, 10, r()) : 0,
+    scallopPeriod: lerp(26, 60, r()),
+    boning: wide && r() < 0.6,
+    beltLace: r() < 0.2,
+    count: pick([1, 2, 2, 2, 3]),                // straps per leg
+    spread: r(),                                 // how far apart the straps sit
+    tilt: (r() - 0.5) * 2,                       // straps lean toward the front / back
+    strap: lerp(8, 22, r() ** 1.3),
+    taper: r() < 0.4 ? lerp(0.2, 0.9, r()) : 0,  // wider where it meets the belt
+    tab: pick(['flare', 'flare', 'tab', 'none']),
+    buckle: r() < 0.55,
+    buckleAt: lerp(0.3, 0.75, r()),
+    clasp: pick(['clip', 'clip', 'ring', 'bow']),
+    hardware: pick(['silver', 'gold', 'fabric']),
+    accent: r() < 0.5,
+    thighY: r(),                                 // thigh garter: on the skin above the top ↔ on the band
+    thighW: lerp(10, 22, r()),
+    ruffle: Math.floor(r() * LACE_STYLES.length),
+    thighBow: r() < 0.6,
+  };
 }
 
 /** Sock palettes lean neutral (white, black, greys, navy), like real hosiery. */
@@ -80,7 +115,8 @@ export function sockPalette(base, rnd) {
 
 export function sockName(p) {
   let n;
-  if (p.garter.on) n = 'Gartered Stockings';
+  const belt = p.garter.on && p.garter.style !== 'thigh';
+  if (belt) n = 'Gartered Stockings';
   else if (p.length > 0.8) n = 'Thigh-Highs';
   else if (p.length > 0.55) n = 'Over-the-Knee Socks';
   else if (p.length > 0.35) n = 'Knee-High Socks';
@@ -93,12 +129,14 @@ export function sockName(p) {
   else if (p.stripes.mode === 'full') pre.push('Striped');
   else if (p.ribs.on) pre.push('Ribbed');
   if (p.lace.on) pre.push('Lace-Top');
-  return [...pre, n].join(' ');
+  return [...pre, n].join(' ') + (p.garter.on && !belt ? ' with Thigh Garter' : '');
 }
 
 const shade = (c, dL) => { const o = rgbToOklch(c); return oklchToRgb(clamp(o.L + dL, 0.05, 0.98), o.C, o.h); };
 
-let _foot = null, _layer = null, _lace = null;
+let _foot = null, _layer = null, _lace = null, _seam = null;
+/** assets/garter_seam.json (tools/bake_garter.py): leg-top -> hip continuation. */
+export function setGarterSeam(data) { _seam = data; }
 export function setFootMask(img) {
   _foot = document.createElement('canvas');
   _foot.width = _foot.height = TEX;
@@ -112,7 +150,11 @@ function topAt(p, x, y0) {
   return y0 + p.curve * 26 * (1 - Math.cos(th)) * 0.5;    // front highest, back lowest
 }
 
-export function renderSocks(p, colors, uv, canvas, lib = {}) {
+/**
+ * Paint the socks onto `canvas`.  Garters (belt, straps, thigh garter) go onto
+ * `over` when given, a layer meant to sit above the underwear; otherwise onto canvas.
+ */
+export function renderSocks(p, colors, uv, canvas, lib = {}, over = null) {
   if (canvas.width !== TEX) { canvas.width = TEX; canvas.height = TEX; }
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, TEX, TEX);
@@ -122,7 +164,7 @@ export function renderSocks(p, colors, uv, canvas, lib = {}) {
   L.clearRect(0, 0, TEX, TEX);
 
   let y0 = sockTopY(p.length);
-  if (p.garter.on) y0 = Math.max(y0, 1250);
+  if (p.garter.on && p.garter.style !== 'thigh') y0 = Math.max(y0, 1250);
   const topPts = [];
   for (let x = LEG_X0; x <= LEG_X1; x += 3) topPts.push([x, topAt(p, x, y0)]);
   const bothLegs = (fn) => { fn((x) => x); fn(mirrorLeg); };
@@ -287,45 +329,14 @@ export function renderSocks(p, colors, uv, canvas, lib = {}) {
     ctx.globalCompositeOperation = 'source-over';
   }
 
-  // ---- garters: belt on the hips, straps to the stocking tops
-  if (p.garter.on) {
-    const gc = p.garter.accent ? acc : base, g = p.garter;
-    ctx.fillStyle = css(gc);
-    const beltTop = (x) => 858 + 10 * Math.exp(-(((x - 1024) / 260) ** 2));
-    const beltBot = (x) => beltTop(x) + g.width + 14 * Math.exp(-(((x - 1024) / 240) ** 2));
-    ctx.save();
-    if (uv?.allowed) {                              // keep the belt on the hip island
-      ctx.beginPath(); ctx.rect(489, 800, 1071, 400); ctx.clip();
-    }
-    ctx.beginPath();
-    for (let x = 489; x <= 1559; x += 4) (x === 489 ? ctx.moveTo(x, beltTop(x)) : ctx.lineTo(x, beltTop(x)));
-    for (let x = 1559; x >= 489; x -= 4) ctx.lineTo(x, beltBot(x));
-    ctx.closePath(); ctx.fill();
-    // hip straps (back pair ~u 0.76, front pair ~u 0.25) down to the island edge
-    const w = g.strap;
-    for (const xs of [620, 895, 2048 - 895, 2048 - 620]) {
-      const yb = beltBot(xs) - 2;
-      ctx.beginPath();
-      ctx.moveTo(xs - w / 2, yb); ctx.lineTo(xs + w / 2, yb); ctx.lineTo(xs + w / 2, 1140); ctx.lineTo(xs - w / 2, 1140);
-      ctx.closePath(); ctx.fill();
-      // flare where the strap meets the belt
-      ctx.beginPath();
-      ctx.moveTo(xs - w / 2 - 14, yb - 1); ctx.quadraticCurveTo(xs - w / 2, yb, xs - w / 2, yb + 18);
-      ctx.lineTo(xs + w / 2, yb + 18); ctx.quadraticCurveTo(xs + w / 2, yb, xs + w / 2 + 14, yb - 1);
-      ctx.closePath(); ctx.fill();
-    }
-    ctx.restore();
-    // leg straps: from the island top to the stocking band, with a clasp
-    for (const fx of [(x) => x, mirrorLeg]) {
-      for (const xs of [145, 373]) {
-        const yT = topAt(p, xs, y0);
-        ctx.fillStyle = css(gc);
-        ctx.fillRect(fx(xs) - w / 2, LEG_TOP, w, yT - LEG_TOP + 6);
-        ctx.fillStyle = css(shade(gc, gc === acc ? 0.2 : -0.15));
-        ctx.fillRect(fx(xs) - w / 2 - 3, yT - 8, w + 6, 14);          // clasp
-      }
-    }
+  // ---- garters: suspender belt + straps, or a thigh garter
+  let gctx = ctx;
+  if (over) {
+    if (over.width !== TEX) { over.width = TEX; over.height = TEX; }
+    gctx = over.getContext('2d');
+    gctx.clearRect(0, 0, TEX, TEX);
   }
+  if (p.garter.on) drawGarters(gctx, p, y0, bandH, colors, lib);
 
   // ---- decal: at the front of the band (a pair)
   const dec = pickDecal(p.decal, lib);
@@ -339,4 +350,257 @@ export function renderSocks(p, colors, uv, canvas, lib = {}) {
     placeDecal(ctx, dec, p.decal, spots, colors, undefined, mirrorLeg);
   }
   return canvas;
+}
+
+/* ------------------------------------------------------------------ */
+/* Garters                                                             */
+/* ------------------------------------------------------------------ */
+
+const HARDWARE = { silver: [206, 208, 214], gold: [214, 178, 96] };
+
+/** Seam column data at leg x (interpolated). */
+function seamCol(a) {
+  const C = _seam.cols, st = _seam.step;
+  const f = clamp((a - C[0].x) / st, 0, C.length - 1.001);
+  const i = Math.floor(f), t = f - i;
+  return { c0: C[i], c1: C[i + 1], t };
+}
+/** Hip UV + density k cm above the seam, at leg x a. */
+function hipAt(a, k) {
+  const { c0, c1, t } = seamCol(a);
+  const p0 = c0.pts[Math.min(k, c0.pts.length - 1)], p1 = c1.pts[Math.min(k, c1.pts.length - 1)];
+  if (k >= Math.min(c0.pts.length, c1.pts.length)) return null;
+  return [lerp(p0[0], p1[0], t), lerp(p0[1], p1[1], t), lerp(p0[2], p1[2], t)];
+}
+function legSeam(a) {
+  const { c0, c1, t } = seamCol(a);
+  return { y: lerp(c0.legY, c1.legY, t), den: lerp(c0.legDen, c1.legDen, t) };
+}
+
+/** A small hardware piece centred at (x, y), rotated to the strap direction. */
+function withFrame(ctx, x, y, ang, fn) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  fn();
+  ctx.restore();
+}
+
+function drawBow(ctx, x, y, s, rgb) {
+  ctx.fillStyle = css(rgb);
+  ctx.beginPath();
+  ctx.moveTo(x, y); ctx.quadraticCurveTo(x - s * 1.1, y - s * 0.9, x - s * 1.2, y); ctx.quadraticCurveTo(x - s * 1.1, y + s * 0.9, x, y);
+  ctx.moveTo(x, y); ctx.quadraticCurveTo(x + s * 1.1, y - s * 0.9, x + s * 1.2, y); ctx.quadraticCurveTo(x + s * 1.1, y + s * 0.9, x, y);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.15, y); ctx.lineTo(x - s * 0.55, y + s * 1.2); ctx.lineTo(x - s * 0.25, y + s * 1.1);
+  ctx.moveTo(x + s * 0.15, y); ctx.lineTo(x + s * 0.55, y + s * 1.2); ctx.lineTo(x + s * 0.25, y + s * 1.1);
+  ctx.fill();
+  ctx.fillStyle = css(shade(rgb, -0.12));
+  ctx.beginPath(); ctx.ellipse(x, y, s * 0.28, s * 0.34, 0, 0, Math.PI * 2); ctx.fill();
+}
+
+function drawGarters(ctx, p, y0, bandH, colors, lib) {
+  const g = p.garter;
+  const gc = g.accent ? colors.accent : colors.base;
+  const dark = shade(gc, -0.13);
+  const metal = HARDWARE[g.hardware] || shade(gc, 0.14);
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.lineJoin = 'round';
+
+  if (g.style === 'thigh') {
+    // bridal-style thigh garter: a ruffled band around the upper thigh, on the skin above
+    // the top or over the band
+    const yb = clamp(lerp(Math.max(LEG_TOP + 40, y0 - 70), y0 + bandH * 0.5, g.thighY), LEG_TOP + 30, LEG_BOT - 40);
+    const w = g.thighW;
+    const lc = { lace: colors.lace || colors.accent, laceShade: colors.laceShade || dark };
+    _lace = _lace || Object.assign(document.createElement('canvas'), { width: TEX, height: TEX });
+    const lctx = _lace.getContext('2d');
+    lctx.globalCompositeOperation = 'source-over';
+    lctx.clearRect(0, 0, TEX, TEX);
+    const lace = { style: g.ruffle, width: w * 0.8, scale: 1 };
+    for (const fx of [(x) => x, mirrorLeg]) {
+      const line = (dy) => { const pts = []; for (let x = LEG_X0; x <= LEG_X1; x += 3) pts.push([fx(x), yb + dy]); return fx === mirrorLeg ? pts.reverse() : pts; };
+      drawLace(lctx, line(-w / 2 + 2), -1, lace, lc, false);
+      drawLace(lctx, line(w / 2 - 2), 1, lace, lc, false);
+    }
+    ctx.drawImage(_lace, 0, 0);
+    ctx.fillStyle = css(gc);
+    for (const fx of [(x) => x, mirrorLeg]) {
+      ctx.fillRect(Math.min(fx(LEG_X0), fx(LEG_X1)), yb - w / 2, LEG_X1 - LEG_X0 + 1, w);
+      // gathered elastic: soft pleat lines
+      ctx.strokeStyle = css(dark, 0.45);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (let x = LEG_X0 + 4; x < LEG_X1; x += 9) { ctx.moveTo(fx(x), yb - w / 2 + 2); ctx.lineTo(fx(x + 2), yb + w / 2 - 2); }
+      ctx.stroke();
+      if (g.thighBow) drawBow(ctx, fx(FRONT), yb, w * 0.9, g.accent ? colors.base : colors.accent);
+    }
+    ctx.restore();
+    return;
+  }
+
+  // ---- suspender belt on the hip island (mirror-symmetric, meets itself at the back seam)
+  const HX0 = 489, HX1 = 1559, CXh = 1024, HWh = 535;
+  const top0 = lerp(930, 800, g.rise);
+  const dd = (x) => clamp(Math.abs(x - CXh) / HWh, 0, 1);       // 0 front centre .. 1 back seam
+  const beltTop = (x) => top0 + g.dipTop * 60 * (1 - dd(x)) ** 2.2;
+  const beltBot = (x) => {
+    let y = beltTop(x) + g.width + g.dipBot * 75 * (1 - dd(x)) ** 2.6;
+    if (g.scallop) y += g.scallop * (0.5 - 0.5 * Math.cos(((Math.abs(x - CXh)) / g.scallopPeriod) * Math.PI * 2));
+    return y;
+  };
+  if (g.beltLace) {
+    const lctx = (_lace = _lace || Object.assign(document.createElement('canvas'), { width: TEX, height: TEX })).getContext('2d');
+    lctx.globalCompositeOperation = 'source-over';
+    lctx.clearRect(0, 0, TEX, TEX);
+    const pts = []; for (let x = CXh; x <= HX1 + 6; x += 3) pts.push([x, beltBot(x) - 3]);
+    drawLace(lctx, pts, 1, { style: g.ruffle, width: lerp(10, 18, g.spread), scale: 1 }, { lace: colors.lace || colors.accent, laceShade: colors.laceShade || dark }, true);
+    ctx.drawImage(_lace, 0, 0);
+  }
+  ctx.fillStyle = css(gc);
+  ctx.beginPath();
+  for (let x = HX0; x <= HX1; x += 2) (x === HX0 ? ctx.moveTo(x, beltTop(x)) : ctx.lineTo(x, beltTop(x)));
+  for (let x = HX1; x >= HX0; x -= 2) ctx.lineTo(x, beltBot(x));
+  ctx.closePath();
+  ctx.fill();
+  if (g.boning) {
+    ctx.strokeStyle = css(dark, 0.7);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (const d of [0.18, 0.42, 0.66, 0.88]) for (const x of [CXh - d * HWh, CXh + d * HWh]) { ctx.moveTo(x, beltTop(x) + 4); ctx.lineTo(x, beltBot(x) - 4); }
+    ctx.stroke();
+  }
+  // edge stitching
+  ctx.strokeStyle = css(dark, 0.55);
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash([4, 3]);
+  for (const f of [beltTop, beltBot]) {
+    const off = f === beltTop ? 3.5 : -3.5;
+    ctx.beginPath();
+    for (let x = HX0; x <= HX1; x += 3) (x === HX0 ? ctx.moveTo(x, f(x) + off) : ctx.lineTo(x, f(x) + off));
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  if (!_seam) { ctx.restore(); return; }
+
+  // ---- straps: around-the-leg positions (leg x): front ~370, outer side ~246, back ~125
+  const spread = lerp(0.7, 1.15, g.spread);
+  const slots = g.count === 1 ? [355] : g.count === 2 ? [248 + 125 * spread, 248 - 118 * spread] : [248 + 125 * spread, 248, 248 - 118 * spread];
+  const tilt = g.tilt * 1.6;                       // leg px of travel per cm of height
+  for (const a0 of slots) {
+    const yT = topAt(p, a0, y0);
+    const clampA = (a) => clamp(a, 40, 470);
+    // leg part: clasp at the stocking top -> seam.  Both strap edges are carried
+    // across the seam separately (each to the exact same 3D point on the hip), and
+    // traced straight up the body from there, so the two sides meet pixel for pixel.
+    const seamA = clampA(a0 + tilt * ((yT - legSeam(a0).y) / 7.6));
+    const ls = legSeam(seamA);
+    const w = g.strap / 2;
+    const legL = [[a0 - w, yT + 4], [seamA - w, legSeam(seamA - w).y]];
+    const legR = [[a0 + w, yT + 4], [seamA + w, legSeam(seamA + w).y]];
+    for (const e of [legL, legR]) {                 // run 5px on into the gutter
+      const [p0, p1] = e, d = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || 1;
+      e.push([p1[0] + ((p1[0] - p0[0]) / d) * 5, p1[1] + ((p1[1] - p0[1]) / d) * 5]);
+    }
+    // hip part
+    const hipL = [], hipR = [], hip = [];
+    let reached = false;
+    for (let k = 0; k < 40; k++) {
+      const ww = w * (1 + g.taper * (k / 14) ** 2);
+      const c = clampA(seamA + tilt * k);
+      const q = hipAt(c, k), qL = hipAt(c - ww, k), qR = hipAt(c + ww, k);
+      if (!q || !qL || !qR) break;
+      if (q[1] <= beltBot(q[0]) + 2 && hip.length) {
+        // into the belt: finish a few px inside it
+        const prev = hip[hip.length - 1], pL = hipL[hipL.length - 1], pR = hipR[hipR.length - 1];
+        const yb = beltBot(q[0]);
+        const t = clamp((prev[1] - yb) / Math.max(1e-3, prev[1] - q[1]), 0, 1);
+        hip.push([lerp(prev[0], q[0], t), yb - 4, lerp(prev[2], Math.hypot(qR[0] - qL[0], qR[1] - qL[1]) / 2, t)]);
+        hipL.push([lerp(pL[0], qL[0], t), Math.min(lerp(pL[1], qL[1], t), yb - 4)]);
+        hipR.push([lerp(pR[0], qR[0], t), Math.min(lerp(pR[1], qR[1], t), yb - 4)]);
+        reached = true;
+        break;
+      }
+      hip.push([q[0], q[1], Math.hypot(qR[0] - qL[0], qR[1] - qL[1]) / 2]);
+      hipL.push([qL[0], qL[1]]);
+      hipR.push([qR[0], qR[1]]);
+    }
+    if (hip.length < 2) continue;
+    for (const e of [hipL, hipR]) {                 // and 5px back past the seam
+      const [p0, p1] = e, d = Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) || 1;
+      e.unshift([p0[0] - ((p1[0] - p0[0]) / d) * 5, p0[1] - ((p1[1] - p0[1]) / d) * 5]);
+    }
+    const band = (c, L, R, fx) => {
+      c.beginPath();
+      L.forEach(([x, y], i) => (i ? c.lineTo(fx(x), y) : c.moveTo(fx(x), y)));
+      for (let i = R.length - 1; i >= 0; i--) c.lineTo(fx(R[i][0]), R[i][1]);
+      c.closePath();
+      c.fill();
+    };
+    for (const mir of [false, true]) {
+      const legF = mir ? mirrorLeg : (x) => x;
+      const hipF = mir ? (x) => 2048 - x : (x) => x;
+      ctx.fillStyle = css(gc);
+      band(ctx, legL, legR, legF);
+      band(ctx, hipL, hipR, hipF);
+      const end = hip[hip.length - 1], before = hip[Math.max(0, hip.length - 3)];
+      const ang = Math.atan2(end[1] - before[1], end[0] - before[0]) + Math.PI / 2;
+      // junction with the belt
+      if (reached && g.tab !== 'none') {
+        withFrame(ctx, hipF(end[0]), end[1] + 4, mir ? -ang : ang, () => {
+          const hw = end[2];
+          ctx.fillStyle = css(gc);
+          ctx.beginPath();
+          if (g.tab === 'flare') {
+            ctx.moveTo(-hw, 20); ctx.quadraticCurveTo(-hw, 4, -hw * 2.3, -2); ctx.lineTo(hw * 2.3, -2); ctx.quadraticCurveTo(hw, 4, hw, 20);
+          } else {
+            ctx.roundRect(-hw * 1.5, -4, hw * 3, 26, 5);
+          }
+          ctx.closePath(); ctx.fill();
+          if (g.tab === 'tab') {
+            ctx.strokeStyle = css(dark, 0.6); ctx.lineWidth = 1.5; ctx.setLineDash([3, 3]);
+            ctx.beginPath(); ctx.roundRect(-hw * 1.5 + 3, -1, hw * 3 - 6, 20, 4); ctx.stroke(); ctx.setLineDash([]);
+          }
+        });
+      }
+      // length adjuster on the hip part
+      if (g.buckle && hip.length > 4) {
+        const i = Math.round((hip.length - 1) * g.buckleAt);
+        const q = hip[i], qa = hip[Math.max(0, i - 1)], qb = hip[Math.min(hip.length - 1, i + 1)];
+        const an = Math.atan2(qb[1] - qa[1], qb[0] - qa[0]) + Math.PI / 2;
+        withFrame(ctx, hipF(q[0]), q[1], mir ? -an : an, () => {
+          const hw = q[2] * 1.35;
+          ctx.fillStyle = css(metal);
+          ctx.beginPath(); ctx.roundRect(-hw, -q[2] * 0.75, hw * 2, q[2] * 1.5, 3); ctx.fill();
+          ctx.fillStyle = css(gc);
+          ctx.fillRect(-hw + 3, -q[2] * 0.15 - 1.5, hw * 2 - 6, 3);                   // centre bar + strap through it
+          ctx.strokeStyle = css(shade(metal, -0.2)); ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.roundRect(-hw, -q[2] * 0.75, hw * 2, q[2] * 1.5, 3); ctx.stroke();
+        });
+      }
+      // clasp on the stocking top
+      const cx = legF(a0), cy = yT + 2;
+      const legAng = Math.atan2(ls.y - yT, seamA - a0) + Math.PI / 2;
+      withFrame(ctx, cx, cy, mir ? -legAng : legAng, () => {
+        if (g.clasp === 'clip') {
+          ctx.fillStyle = css(metal);
+          ctx.beginPath(); ctx.roundRect(-w * 1.35, -w * 1.3, w * 2.7, w * 2.4, w * 0.5); ctx.fill();
+          ctx.fillStyle = css(shade(metal, -0.25));
+          ctx.beginPath(); ctx.ellipse(0, w * 0.2, w * 0.55, w * 0.6, 0, 0, Math.PI * 2); ctx.fill();
+        } else if (g.clasp === 'ring') {
+          ctx.strokeStyle = css(metal); ctx.lineWidth = Math.max(2, w * 0.45);
+          ctx.beginPath(); ctx.ellipse(0, -w * 0.4, w * 1.05, w * 0.85, 0, 0, Math.PI * 2); ctx.stroke();
+          ctx.fillStyle = css(gc);
+          ctx.fillRect(-w * 0.9, w * 0.3, w * 1.8, w * 1.2);
+        } else {
+          ctx.fillStyle = css(gc);
+          ctx.fillRect(-w, -w, w * 2, w * 2);
+        }
+      });
+      if (g.clasp === 'bow') drawBow(ctx, cx, cy - w * 2.4, Math.max(8, w * 1.4), g.accent ? colors.base : colors.accent);
+    }
+  }
+  ctx.restore();
 }

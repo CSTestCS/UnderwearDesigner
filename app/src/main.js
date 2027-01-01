@@ -9,7 +9,7 @@ import { preparePrint } from './prints.js';
 import { prepareDecal } from './decals.js';
 import { BRANDS, brandOf, applyBrand, applyBrandBra, brandColors } from './brands.js';
 import { randomBra, renderBra, BRA_RECT } from './bra.js';
-import { randomSocks, renderSocks, sockName, sockPalette, setFootMask, SOCK_RECT } from './socks.js';
+import { randomSocks, renderSocks, sockName, sockPalette, setFootMask, setGarterSeam, SOCK_RECT } from './socks.js';
 
 const $ = (s) => document.querySelector(s);
 const ASSETS = '../assets/';
@@ -140,7 +140,7 @@ const SLIDERS = [
 ];
 
 let prints = [], swatches = [], decals = [], brandLib = {};
-let sockRefs = [], sockCanvas;
+let sockRefs = [], sockCanvas, garterCanvas, sockFull;
 let uv, viewers, refs = [], braRefs = [], genCanvas, braCanvas, skinBody, skinFace, skinBase, refTintCanvas, braRefTintCanvas;
 
 /* ------------------------------------------------------------------ */
@@ -151,7 +151,7 @@ async function boot() {
   buildPanel();
   status('Loading model…');
   const libsReady = loadLibraries();
-  const [vrmBuf, island, allowed, refList, braRefList, remap, shapeMap, sockRefList, footMask] = await Promise.all([
+  const [vrmBuf, island, allowed, refList, braRefList, remap, shapeMap, sockRefList, footMask, garterSeam] = await Promise.all([
     fetchBuf(ASSETS + 'model.vrm'),
     loadBitmap(ASSETS + 'uv_island.png'),
     loadBitmap(ASSETS + 'uv_allowed.png'),
@@ -161,14 +161,18 @@ async function boot() {
     loadBitmap(ASSETS + 'shape_map.png'),
     fetch('dist/sock_references.json').then((r) => r.json()),
     loadBitmap(ASSETS + 'foot_mask.png'),
+    fetch(ASSETS + 'garter_seam.json').then((r) => r.json()),
   ]);
   setFootMask(footMask);
+  setGarterSeam(garterSeam);
   const islandC = toCanvas(island);
   uv = new UVLayout(islandC.getContext('2d').getImageData(0, 0, 2048, 2048), toCanvas(allowed), remap);
   uv.setShape(toCanvas(shapeMap).getContext('2d').getImageData(0, 0, shapeMap.width, shapeMap.height));
   genCanvas = canvas();
   braCanvas = canvas();
-  sockCanvas = canvas();
+  sockCanvas = canvas();       // socks / stockings (under the underwear)
+  garterCanvas = canvas();     // garter belt + straps (over the underwear)
+  sockFull = canvas();         // both, for export / preview / matching
   braRefTintCanvas = canvas();
   skinBody = canvas();
   skinFace = canvas(1024, 1024);
@@ -523,7 +527,11 @@ function regenerate(which = 'both', { immediateMatch = true } = {}) {
   const sockKey = JSON.stringify([state.socks, sockColors(), prints.length, decals.length]);
   let sockChanged = false;
   if (which === 'both' || which === 'socks' || sockKey !== lastSockKey) {
-    renderSocks(state.socks, sockColors(), uv, sockCanvas, lib);
+    renderSocks(state.socks, sockColors(), uv, sockCanvas, lib, garterCanvas);
+    const fctx = sockFull.getContext('2d');
+    fctx.clearRect(0, 0, 2048, 2048);
+    fctx.drawImage(sockCanvas, 0, 0);
+    fctx.drawImage(garterCanvas, 0, 0);
     state.sockName = sockName(state.socks);
     $('#sockName').textContent = state.sockName;
     lastSockKey = sockKey;
@@ -579,7 +587,7 @@ function findBraMatches() {
 }
 
 function findSockMatches() {
-  const m = coverageMask(sockCanvas, SOCK_RECT);
+  const m = coverageMask(sockFull, SOCK_RECT);
   state.sockMatches = sockRefs
     .map((r, i) => ({ i, score: similarity(m, r.mask) }))
     .sort((a, b) => b.score - a.score)
@@ -595,7 +603,7 @@ async function refBitmap(r) {
 
 let composeToken = 0;
 function composeMain() {
-  viewers[0].setBodyLayers([skinBody, state.showSocks ? sockCanvas : null, state.showUnderwear ? genCanvas : null, state.showBra ? braCanvas : null]);
+  viewers[0].setBodyLayers([skinBody, state.showSocks ? sockCanvas : null, state.showUnderwear ? genCanvas : null, state.showSocks ? garterCanvas : null, state.showBra ? braCanvas : null]);
 }
 
 // tinted copies of matched references, keyed by reference + tint
@@ -648,7 +656,7 @@ function drawPreview() {
   ctx.clearRect(0, 0, c.width, c.height);
   ctx.globalAlpha = 1;
   ctx.drawImage(skinBody, x, y, w, h, 0, 0, c.width, c.height);
-  ctx.drawImage(bra ? braCanvas : socks ? sockCanvas : genCanvas, x, y, w, h, 0, 0, c.width, c.height);
+  ctx.drawImage(bra ? braCanvas : socks ? sockFull : genCanvas, x, y, w, h, 0, 0, c.width, c.height);
 }
 
 /* ------------------------------------------------------------------ */
@@ -657,7 +665,7 @@ function drawPreview() {
 
 async function exportPng(which = 'underwear') {
   const bra = which === 'bra', socks = which === 'socks';
-  const blob = await new Promise((res) => (bra ? braCanvas : socks ? sockCanvas : genCanvas).toBlob(res, 'image/png'));
+  const blob = await new Promise((res) => (bra ? braCanvas : socks ? sockFull : genCanvas).toBlob(res, 'image/png'));
   const brandName = state.design.brand && state.design.brand !== 'none' ? brandOf(state.design.brand).name + ' ' : '';
   const camel = (brandName + (state.cut || 'Underwear')).replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join('');
   const sockCamel = (state.sockName || 'Socks').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join('');
@@ -1206,10 +1214,30 @@ function buildSockPanel() {
     sl({ label: 'Denier', lo: 'sheer', hi: 'opaque' }, () => K().sheer.opacity, (v) => (K().sheer.opacity = v), 0.15, 0.95, 0.01),
   ]));
   det.appendChild(checkRow('Contrast toes', locks, 'toe', () => K().toe.on, (v) => (K().toe.on = v), 'socks'));
-  det.appendChild(checkRow('Garters (suspender belt)', locks, 'garter', () => K().garter.on, (v) => (K().garter.on = v), 'socks', [
-    sl({ label: 'Belt width' }, () => K().garter.width, (v) => (K().garter.width = v), 8, 50, 0.5, px),
-    sl({ label: 'Strap width' }, () => K().garter.strap, (v) => (K().garter.strap = v), 6, 28, 0.5, px),
-    chk('In accent color', () => K().garter.accent, (v) => (K().garter.accent = v)),
+  const G = () => K().garter;
+  const gsl = (label, key, min, max, step, fmt, lo, hi) => sl({ label, lo, hi }, () => G()[key], (v) => (G()[key] = v), min, max, step, fmt);
+  det.appendChild(checkRow('Garters', locks, 'garter', () => G().on, (v) => (G().on = v), 'socks', [
+    select([['belt', 'Suspender belt + straps'], ['thigh', 'Thigh garter (ruffled band)']], () => G().style, (v) => (G().style = v)),
+    gsl('Belt height', 'rise', 0, 1, 0.001, undefined, 'low on the hips', 'high'),
+    gsl('Belt width', 'width', 6, 110, 0.5, px),
+    gsl('Front V (upper edge)', 'dipTop', 0, 1, 0.001, undefined, 'straight', 'deep V'),
+    gsl('Front point (lower edge)', 'dipBot', 0, 1, 0.001, undefined, 'straight', 'pointed'),
+    gsl('Scalloped edge', 'scallop', 0, 14, 0.1, px),
+    chk('Boning seams', () => G().boning, (v) => (G().boning = v)),
+    chk('Lace under the belt', () => G().beltLace, (v) => (G().beltLace = v)),
+    select([[1, '1 strap per leg'], [2, '2 straps per leg'], [3, '3 straps per leg']], () => G().count, (v) => (G().count = +v)),
+    gsl('Strap spacing', 'spread', 0, 1, 0.001, undefined, 'close', 'apart'),
+    gsl('Strap lean', 'tilt', -1, 1, 0.001, undefined, 'toward back', 'toward front'),
+    gsl('Strap width', 'strap', 5, 30, 0.5, px),
+    gsl('Strap flare at the belt', 'taper', 0, 1.2, 0.01),
+    select([['flare', 'Flared join'], ['tab', 'Stitched tab'], ['none', 'Plain join']], () => G().tab, (v) => (G().tab = v)),
+    chk('Length adjusters', () => G().buckle, (v) => (G().buckle = v)),
+    select([['clip', 'Clip clasps'], ['ring', 'Ring clasps'], ['bow', 'Bows']], () => G().clasp, (v) => (G().clasp = v)),
+    select([['silver', 'Silver hardware'], ['gold', 'Gold hardware'], ['fabric', 'Fabric-colored hardware']], () => G().hardware, (v) => (G().hardware = v)),
+    gsl('Thigh garter position', 'thighY', 0, 1, 0.001, undefined, 'on the skin', 'on the band'),
+    gsl('Thigh garter width', 'thighW', 6, 30, 0.5, px),
+    chk('Thigh garter bow', () => G().thighBow, (v) => (G().thighBow = v)),
+    chk('In accent color', () => G().accent, (v) => (G().accent = v)),
   ]));
   det.appendChild(checkRow('Lace top', locks, 'lace', () => K().lace.on, (v) => (K().lace.on = v), 'socks', [
     select(LACE_STYLES.map((n, i) => [i, n]), () => K().lace.style, (v) => (K().lace.style = +v)),
@@ -1275,4 +1303,4 @@ boot().catch((e) => {
 });
 
 // exposed for automated checks
-window.__designer = { get sockCanvas() { return sockCanvas; }, get uv() { return uv; }, state, get braCanvas() { return braCanvas; }, randomize, regenerate, exportPng, get genCanvas() { return genCanvas; }, get viewers() { return viewers; } };
+window.__designer = { get sockCanvas() { return sockFull; }, get uv() { return uv; }, state, get braCanvas() { return braCanvas; }, randomize, regenerate, exportPng, get genCanvas() { return genCanvas; }, get viewers() { return viewers; } };

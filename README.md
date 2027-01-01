@@ -85,7 +85,7 @@ the feet (`assets/foot_mask.png`, baked from the mesh by `tools/bake_feet.py`).
 | Ribbing / Stripes / Knit pattern | vertical ribs; stripes under the band or all the way down; argyle or polka dots |
 | Sheer | denier (skin shows through; band and toes stay denser) |
 | Contrast toes | toes in the accent colour |
-| Garters | suspender belt on the hips with straps to the stocking tops |
+| Garters | a suspender belt (height, width from string-thin to corset-wide, front V / point, scalloped edge, boning, lace trim) with 1–3 straps per leg (spacing, lean, width, flare, flared / tabbed join, length adjusters, clip / ring / bow clasps, silver / gold / fabric hardware), or a ruffled thigh garter with an optional bow. Garters are painted over the underwear. Straps cross from the leg onto the hip exactly where the mesh does (`assets/garter_seam.json`, baked by `tools/bake_garter.py`), keeping their real width |
 | Lace top / Print / Decal | lace above the top edge, library prints, bows or logos on the band |
 
 The style is named (e.g. *Ribbed Knee-High Socks*, *Sheer Lace-Top Thigh-Highs*,
