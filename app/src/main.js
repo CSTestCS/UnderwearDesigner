@@ -950,6 +950,37 @@ function buildPanel() {
   $('#optBra').addEventListener('change', (e) => { state.showBra = e.target.checked; compose(); });
   $('#optSocks').addEventListener('change', (e) => { state.showSocks = e.target.checked; compose(); });
   $('#optUnderwear').addEventListener('change', (e) => { state.showUnderwear = e.target.checked; compose(); });
+  // preview another VRoid model (this session only; nothing is saved)
+  const vrmInput = document.createElement('input');
+  vrmInput.type = 'file';
+  vrmInput.accept = '.vrm';
+  $('#loadModel').addEventListener('click', () => vrmInput.click());
+  vrmInput.addEventListener('change', async () => {
+    const f = vrmInput.files[0];
+    vrmInput.value = '';
+    if (!f) return;
+    const btn = $('#loadModel');
+    btn.disabled = true;
+    btn.textContent = 'Loading model…';
+    try {
+      const buf = await f.arrayBuffer();
+      await Promise.all(viewers.map((v) => v.load(buf)));
+      viewers.forEach((v) => v.setTailVisible(state.showTail));
+      const k = (viewers[0].origBody.width || 2048) / 2048;      // body textures may be any size
+      skinBase = averageColor(viewers[0].origBody, 960 * k, 560 * k, Math.round(128 * k), Math.round(160 * k));
+      applySkin();
+      lastMatchKey = '';
+      compose();
+      drawPreview();
+      $('#modelName').textContent = `Previewing ${f.name.replace(/\.vrm$/i, '')}`;
+    } catch (e) {
+      console.error(e);
+      toast(`Could not load ${f.name}: ${/JSON|magic|glTF|Unsupported/i.test(e.message) ? 'not a valid .vrm file' : e.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Load preview model…';
+    }
+  });
   $('#optTail').addEventListener('change', (e) => { state.showTail = e.target.checked; viewers.forEach((v) => v.setTailVisible(state.showTail)); });
   $('#optTint').addEventListener('change', (e) => { state.tintMatch = e.target.checked; compose(); });
   $('#optLink').addEventListener('change', (e) => {

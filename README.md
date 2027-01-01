@@ -97,6 +97,11 @@ The style is named (e.g. *Ribbed Knee-High Socks*, *Sheer Lace-Top Thigh-Highs*,
 *Gartered Stockings*) and exported as its own PNG. The right viewport adds the nearest
 of the sock textures in `assets/sock_references`.
 
+**Load preview model…** (Preview section) swaps Mika for any VRoid `.vrm` you pick, in
+both viewports, until the app closes or you load another. Nothing is saved or
+adjusted for that model; it is only a preview (it needs VRoid's usual
+`Body_00_SKIN` body material, otherwise Mika stays).
+
 Each slider has a lock: locked values are kept when you randomize.
 The export dialog reopens in the folder you last exported to.
 

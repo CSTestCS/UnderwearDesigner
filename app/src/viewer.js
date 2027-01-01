@@ -100,6 +100,22 @@ export class Viewer {
     loader.register((parser) => new VRMLoaderPlugin(parser));
     const gltf = await loader.parseAsync(arrayBuffer.slice(0), '');
     const vrm = gltf.userData.vrm;
+    if (!vrm) throw new Error('Not a VRM file');
+    let hasBody = false;
+    vrm.scene.traverse((o) => {
+      if (!o.isMesh) return;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (/Body_00_SKIN/i.test(m.name || '')) hasBody = true;
+    });
+    if (!hasBody) throw new Error('No VRoid body skin material (Body_00_SKIN) in this VRM');
+    // replacing a model: drop the previous one only once the new one is known good
+    if (this.vrm) {
+      this.scene.remove(this.vrm.scene);
+      VRMUtils.deepDispose(this.vrm.scene);
+      this.bodyTex?.dispose();
+      this.faceTex?.dispose();
+    }
+    this.bodyMat = this.faceMat = null;
+    this.faceCanvas = this.faceTex = null;
     VRMUtils.rotateVRM0(vrm);
     this.vrm = vrm;
     this.scene.add(vrm.scene);
