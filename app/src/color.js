@@ -216,3 +216,15 @@ export function paletteFromSwatches(swatches, rnd) {
     names: { base: base.name, accent: accent.name, lace: lace.name },
   };
 }
+
+/**
+ * `fg` shifted lighter or darker until it stands out on `bg` (OKLab lightness
+ * difference >= minDL); unchanged when it already does.
+ */
+export function contrastOn(fg, bg, minDL = 0.26) {
+  if (!bg) return fg;
+  const f = rgbToOklch(fg), b = rgbToOklch(bg);
+  if (Math.abs(f.L - b.L) >= minDL) return fg;
+  const L = b.L > 0.55 ? Math.max(0.08, b.L - minDL - 0.12) : Math.min(0.97, b.L + minDL + 0.12);
+  return oklchToRgb(L, f.C, f.h);
+}

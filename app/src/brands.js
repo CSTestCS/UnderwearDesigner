@@ -10,7 +10,7 @@ import { rgbToOklch, oklchToRgb } from './color.js';
 
 export const BRANDS = [
   { id: 'simplicity', name: 'Simplicity', blurb: 'Clean basics: no prints or outer trims, always a trim and/or band.' },
-  { id: 'regency', name: 'Regency', blurb: 'Classic shapes, never wrinkled.' },
+  { id: 'regency', name: 'Regency', blurb: 'Classic shapes, never wrinkled, no trims.' },
   { id: 'allure', name: 'Allure', blurb: 'Narrow crotch and/or cheeky rear, higher leg openings; always lace or a bow.' },
   { id: 'crosscut', name: 'CrossCut', blurb: 'Sharpened, angular curves; no outer trims.' },
   { id: 'party', name: 'Party Goods', blurb: 'Simple cuts with a print, often wrinkly, in loud colours.' },
@@ -21,7 +21,7 @@ export const BRANDS = [
 export const NO_BRAND = { id: 'none', name: 'No brand', blurb: 'No brand rules.' };
 export const brandOf = (id) => BRANDS.find((b) => b.id === id) || NO_BRAND;
 /** Brands that may use outer trims (lace) and therefore bow decals. */
-export const allowsOuterTrim = (id) => !['simplicity', 'crosscut', 'party', 'thatcher'].includes(id);
+export const allowsOuterTrim = (id) => !['simplicity', 'regency', 'crosscut', 'party', 'thatcher'].includes(id);
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -48,6 +48,8 @@ export function applyBrand(src, brand) {
       break;
     case 'regency':
       p.wrinkles = 0;
+      p.trim.on = false;
+      p.lace.on = false;
       break;
     case 'allure': {
       const m = r();
@@ -104,6 +106,7 @@ export function applyBrandBra(src, brand, seed) {
   const simple = () => { p.lace.on = false; p.decal.on = false; if (!p.trim.on && !p.bandAccent.on) p.trim.on = true; };
   switch (brand) {
     case 'simplicity': p.print.on = false; simple(); break;
+    case 'regency': p.trim.on = false; p.lace.on = false; break;
     case 'allure':
       p.coverage *= 0.75;
       p.plunge *= 0.7;
@@ -119,13 +122,62 @@ export function applyBrandBra(src, brand, seed) {
       const m = r();
       if (m < 0.34) Object.assign(p.print, { on: true, force: 'signature' });
       else if (m < 0.67) Object.assign(p.decal, { on: true, force: r() < 0.5 ? 'sigLogo' : 'sigS' });
-      else { p.bandLogo = true; p.band = Math.max(p.band, 0.45); }
+      else p.bandLogo = true;
       break;
     }
     case 'thatcher': simple(); Object.assign(p.print, { on: true, force: 'thatcher' }); break;
     default: break;
   }
   if (!allowsOuterTrim(brand) && p.decal.on && p.decal.force !== 'sigLogo' && p.decal.force !== 'sigS') p.decal.on = false;
+  return p;
+}
+
+/** Sock parameters as the brand makes them. */
+export function applyBrandSocks(src, brand, seed) {
+  const p = structuredClone(src);
+  const r = mulberry32(((seed >>> 0) ^ 0x2b992ddf) >>> 0);
+  const noOuter = () => { p.lace.on = false; if (p.garter.style === 'thigh') p.garter.on = false; if (p.decal.force !== 'sigLogo') p.decal.on = false; };
+  switch (brand) {
+    case 'simplicity':                             // plain knits, always a band
+      noOuter(); p.print.on = false; p.pattern = 'none'; p.band.on = true;
+      if (p.stripes.mode === 'full') p.stripes.mode = 'band';
+      break;
+    case 'regency':                                // no trims: self-coloured tops, no lace
+      p.lace.on = false; p.band.accent = false; p.stripes.mode = 'none'; p.toe.on = false;
+      if (p.garter.style === 'thigh') p.garter.on = false;
+      break;
+    case 'allure':                                 // long and sheer, lace tops or bows
+      p.length = Math.max(p.length, lerp(0.82, 1, r()));
+      if (r() < 0.6) { p.sheer.on = true; p.sheer.opacity = Math.min(p.sheer.opacity, lerp(0.35, 0.6, r())); }
+      if (!p.lace.on && !(p.decal.on && p.decal.force === 'bow')) {
+        if (r() < 0.55) p.lace.on = true;
+        else p.decal = { ...p.decal, on: true, force: 'bow' };
+      }
+      break;
+    case 'crosscut':                               // angular: pointed tops, argyle / stripes
+      noOuter(); p.pointed = true; p.curve = Math.max(p.curve, lerp(0.6, 1, r()));
+      if (p.pattern === 'dots') p.pattern = 'argyle';
+      break;
+    case 'party':                                  // loud prints / patterns, striped tops
+      noOuter(); p.band.on = true; p.sheer.on = false;
+      if (r() < 0.6) { p.print.on = true; p.print.tonal = false; } else if (p.pattern === 'none' && p.stripes.mode !== 'full') p.stripes.mode = 'full';
+      break;
+    case 'regalia':                                // thick bands
+      p.band.on = true; p.band.height = Math.max(p.band.height, lerp(56, 72, r())); p.band.accent = true; p.band.ribbed = true;
+      break;
+    case 'signature': {                            // the logo on the band
+      p.band.on = true; p.band.height = Math.max(p.band.height, lerp(22, 32, r())); p.band.accent = true;
+      if (r() < 0.5) p.bandLogo = true;
+      else p.decal = { ...p.decal, on: true, force: 'sigLogo', tint: true };
+      break;
+    }
+    case 'thatcher':                               // the Thatcher print, muted
+      noOuter(); p.sheer.on = false; p.pattern = 'none'; p.stripes.mode = 'none';
+      Object.assign(p.print, { on: true, force: 'thatcher' });
+      break;
+    default: break;
+  }
+  if (!allowsOuterTrim(brand) && p.decal.on && p.decal.force === 'bow') p.decal.on = false;
   return p;
 }
 

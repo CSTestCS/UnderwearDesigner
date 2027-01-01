@@ -7,7 +7,7 @@ import {
 } from './color.js';
 import { preparePrint } from './prints.js';
 import { prepareDecal } from './decals.js';
-import { BRANDS, brandOf, applyBrand, applyBrandBra, brandColors } from './brands.js';
+import { BRANDS, brandOf, applyBrand, applyBrandBra, applyBrandSocks, brandColors } from './brands.js';
 import { randomBra, renderBra, BRA_RECT } from './bra.js';
 import { randomSocks, renderSocks, sockName, sockPalette, setFootMask, setGarterSeam, SOCK_RECT } from './socks.js';
 
@@ -394,7 +394,7 @@ async function loadBrandAssets() {
   brandLib = {
     sigLogo: prepareDecal(logo, 'Signature logo'),
     sigS: prepareDecal(s, 'Signature S'),
-    sigPrint: preparePrint(sp, 'Signature'),
+    sigPrint: { ...preparePrint(sp, 'Signature'), logo: true },
     thatcher: { ...preparePrint(th, 'Thatcher'), fixed: true },
   };
 }
@@ -496,7 +496,7 @@ function randomize() {
   regenerate('both');
 }
 
-const sockColors = () => (state.sockMatchColors ? (state.effColors || state.colors) : state.sockColors);
+const sockColors = () => (state.sockMatchColors ? (state.effColors || state.colors) : brandColors(state.sockColors, state.design?.brand));
 const braColors = () => (state.braMatchColors ? (state.effColors || state.colors) : brandColors(state.braColors, state.design?.brand));
 
 let lastBraKey = '', lastSockKey = '';
@@ -524,15 +524,16 @@ function regenerate(which = 'both', { immediateMatch = true } = {}) {
     lastBraKey = braKey;
     braChanged = true;
   }
-  const sockKey = JSON.stringify([state.socks, sockColors(), prints.length, decals.length]);
+  const sockKey = JSON.stringify([state.socks, sockColors(), brand, prints.length, decals.length]);
   let sockChanged = false;
   if (which === 'both' || which === 'socks' || sockKey !== lastSockKey) {
-    renderSocks(state.socks, sockColors(), uv, sockCanvas, lib, garterCanvas);
+    const effSocks = applyBrandSocks(state.socks, brand, state.socks.seed);
+    renderSocks(effSocks, sockColors(), uv, sockCanvas, lib, garterCanvas);
     const fctx = sockFull.getContext('2d');
     fctx.clearRect(0, 0, 2048, 2048);
     fctx.drawImage(sockCanvas, 0, 0);
     fctx.drawImage(garterCanvas, 0, 0);
-    state.sockName = sockName(state.socks);
+    state.sockName = (brand === 'none' ? '' : brandOf(brand).name + ' ') + sockName(effSocks);
     $('#sockName').textContent = state.sockName;
     lastSockKey = sockKey;
     sockChanged = true;
@@ -1176,7 +1177,7 @@ function buildSockPanel() {
   }
   const det = $('#sockDetails');
   det.appendChild(checkRow('Top band', locks, 'band', () => K().band.on, (v) => (K().band.on = v), 'socks', [
-    sl({ label: 'Band height' }, () => K().band.height, (v) => (K().band.height = v), 4, 70, 0.5, px),
+    sl({ label: 'Band height' }, () => K().band.height, (v) => (K().band.height = v), 4, 90, 0.5, px),
     chk('In accent color', () => K().band.accent, (v) => (K().band.accent = v)),
     chk('Ribbed', () => K().band.ribbed, (v) => (K().band.ribbed = v)),
   ]));
@@ -1225,11 +1226,18 @@ function buildSockPanel() {
     gsl('Scalloped edge', 'scallop', 0, 14, 0.1, px),
     chk('Boning seams', () => G().boning, (v) => (G().boning = v)),
     chk('Lace under the belt', () => G().beltLace, (v) => (G().beltLace = v)),
-    select([[1, '1 strap per leg'], [2, '2 straps per leg'], [3, '3 straps per leg']], () => G().count, (v) => (G().count = +v)),
-    gsl('Strap spacing', 'spread', 0, 1, 0.001, undefined, 'close', 'apart'),
-    gsl('Strap lean', 'tilt', -1, 1, 0.001, undefined, 'toward back', 'toward front'),
-    gsl('Strap width', 'strap', 5, 30, 0.5, px),
-    gsl('Strap flare at the belt', 'taper', 0, 1.2, 0.01),
+    ...['front', 'side', 'back'].flatMap((key) => {
+      const name = { front: 'Front straps', side: 'Side straps', back: 'Back straps' }[key];
+      const S = () => G()[key] || (G()[key] = { on: false, pos: 0.5, lean: 0, width: 14, taper: 0 });
+      const ssl = (label, k, min, max, step, fmt, lo, hi) => sl({ label, lo, hi }, () => S()[k], (v) => (S()[k] = v), min, max, step, fmt);
+      return [
+        chk(name, () => S().on, (v) => (S().on = v)),
+        ssl(`${name}: position`, 'pos', 0, 1, 0.001, undefined, key === 'back' ? 'toward the back' : 'toward the side', key === 'back' ? 'toward the side' : 'toward the front'),
+        ssl(`${name}: lean`, 'lean', -1, 1, 0.001, undefined, 'toward back', 'toward front'),
+        ssl(`${name}: width`, 'width', 5, 30, 0.5, px),
+        ssl(`${name}: flare at the belt`, 'taper', 0, 1.2, 0.01),
+      ];
+    }),
     select([['flare', 'Flared join'], ['tab', 'Stitched tab'], ['none', 'Plain join']], () => G().tab, (v) => (G().tab = v)),
     chk('Length adjusters', () => G().buckle, (v) => (G().buckle = v)),
     select([['clip', 'Clip clasps'], ['ring', 'Ring clasps'], ['bow', 'Bows']], () => G().clasp, (v) => (G().clasp = v)),

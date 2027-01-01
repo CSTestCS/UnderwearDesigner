@@ -39,7 +39,7 @@ lock; pick one to see how that brand would make the *same* design):
 | Brand | Character |
 |---|---|
 | Simplicity | default shapes, no prints or outer trims, always a trim and/or waistband |
-| Regency | default shapes, never wrinkled |
+| Regency | default shapes, never wrinkled, no trims or outer trims |
 | Allure | narrower crotch and/or cheekier rear, higher leg openings; always lace or a bow |
 | CrossCut | no outer trims; curves sharpened into angular facets |
 | Party Goods | simple like Simplicity, always a print, often wrinkly, loud colours |
@@ -47,7 +47,12 @@ lock; pick one to see how that brand would make the *same* design):
 | Signature | never wrinkled; the Signature logo as a print, a decal or looped around the band |
 | Thatcher Co | simple, always the Thatcher print at its native size, muted colours, often wrinkly |
 
-Brand rules also apply to the bra (prints, trims, lace, logo). Brand artwork lives in `assets/brand`.
+Brand rules also apply to the bra (prints, trims, lace, logo) and the socks: Simplicity
+plain knits with a band, Regency self-coloured tops without trims, Allure long, sheer
+and lace-topped or bowed, CrossCut sharp V tops, Party Goods loud prints or stripes,
+Regalia thick bands, Signature the logo around the band or on it, Thatcher Co the
+Thatcher print in muted colours. Logos are shifted lighter or darker when they would
+blend into the colour under them. Brand artwork lives in `assets/brand`.
 
 The panel names the cut (Thong, Tanga, Cheeky, Brazilian Briefs, Hipsters, French Cut, Boyshort, Full Coverage Briefs…, with Low/High Rise, High Cut, Trimmed or Lace-Trim where they apply), measured from the finished shape, and the underwear PNG is exported under that name, e.g. `CheekyHipsters_1a2b3c4d.png`. Prints and swatches you add are kept in the app's data folder (**Open … folder**).
 
@@ -85,7 +90,7 @@ the feet (`assets/foot_mask.png`, baked from the mesh by `tools/bake_feet.py`).
 | Ribbing / Stripes / Knit pattern | vertical ribs; stripes under the band or all the way down; argyle or polka dots |
 | Sheer | denier (skin shows through; band and toes stay denser) |
 | Contrast toes | toes in the accent colour |
-| Garters | a suspender belt (height, width from string-thin to corset-wide, front V / point, scalloped edge, boning, lace trim) with 1–3 straps per leg (spacing, lean, width, flare, flared / tabbed join, length adjusters, clip / ring / bow clasps, silver / gold / fabric hardware), or a ruffled thigh garter with an optional bow. Garters are painted over the underwear. Straps cross from the leg onto the hip exactly where the mesh does (`assets/garter_seam.json`, baked by `tools/bake_garter.py`), keeping their real width |
+| Garters | a suspender belt (height, width from string-thin to corset-wide, front V / point, scalloped edge, boning, lace trim) with front, side and back straps, each with its own position, lean, width and flare (kept to their side of the leg so they never cross or run off the hips), plus ( flared / tabbed join, length adjusters, clip / ring / bow clasps, silver / gold / fabric hardware), or a ruffled thigh garter with an optional bow (bows use the bow decal). Garters are painted over the underwear. Straps cross from the leg onto the hip exactly where the mesh does (`assets/garter_seam.json`, baked by `tools/bake_garter.py`), keeping their real width |
 | Lace top / Print / Decal | lace above the top edge, library prints, bows or logos on the band |
 
 The style is named (e.g. *Ribbed Knee-High Socks*, *Sheer Lace-Top Thigh-Highs*,

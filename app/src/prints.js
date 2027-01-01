@@ -14,6 +14,7 @@
  * offset.  The scale is snapped so a whole number of tiles spans the island from
  * back seam to back seam, so the pattern still meets itself at the butt seam.
  */
+import { contrastOn } from './color.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -128,6 +129,8 @@ export function drawPrint(ctx, pr, pp, colors, CX, TEX, HW) {
     tones = [colors.accent, colors.seam, mixRgb(colors.seam, [0, 0, 0], 0.35)];
     if (pp.swap) tones = [tones[1], tones[0], tones[2]];
   }
+  // logo prints (Signature) must read on the fabric: push tones off the base colour
+  if (pr.logo && pr.kind !== 'texture') tones = tones.map((t) => contrastOn(t, base));
   const tile = Math.max(pr.w, pr.h);
   let s = (pp.scale * 1024) / tile;             // print size relative to a 1024px tile
   const span = 2 * HW;                          // seam to seam, around the body

@@ -12,7 +12,8 @@
  */
 import { TEX, mulberry32, drawLace, LACE_STYLES, pickPrint, pickDecal, placeDecal } from './generator.js';
 import { drawPrint } from './prints.js';
-import { rgbToOklch, oklchToRgb } from './color.js';
+import { drawDecal, loopLogo } from './decals.js';
+import { rgbToOklch, oklchToRgb, contrastOn } from './color.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -83,11 +84,7 @@ export function randomGarter(seed, thighOnly = false) {
     scallopPeriod: lerp(26, 60, r()),
     boning: wide && r() < 0.6,
     beltLace: r() < 0.2,
-    count: pick([1, 2, 2, 2, 3]),                // straps per leg
-    spread: r(),                                 // how far apart the straps sit
-    tilt: (r() - 0.5) * 2,                       // straps lean toward the front / back
-    strap: lerp(8, 22, r() ** 1.3),
-    taper: r() < 0.4 ? lerp(0.2, 0.9, r()) : 0,  // wider where it meets the belt
+    laceW: lerp(10, 18, r()),
     tab: pick(['flare', 'flare', 'tab', 'none']),
     buckle: r() < 0.55,
     buckleAt: lerp(0.3, 0.75, r()),
@@ -98,8 +95,30 @@ export function randomGarter(seed, thighOnly = false) {
     thighW: lerp(10, 22, r()),
     ruffle: Math.floor(r() * LACE_STYLES.length),
     thighBow: r() < 0.6,
+    ...randomStraps(r),
   };
 }
+
+/** Front / side / back strap groups, each with its own settings. */
+function randomStraps(r) {
+  const width = lerp(8, 22, r() ** 1.3);
+  const lean = (r() - 0.5) * 1.4;
+  const taper = r() < 0.4 ? lerp(0.2, 0.9, r()) : 0;
+  const same = r() < 0.6;                        // often the same strap front and back
+  const grp = (on) => ({
+    on,
+    pos: r(),
+    lean: same ? lean : (r() - 0.5) * 1.6,
+    width: same ? width : lerp(8, 22, r() ** 1.3),
+    taper: same ? taper : r() < 0.4 ? lerp(0.2, 0.9, r()) : 0,
+  });
+  const n = r();
+  return { front: grp(true), back: grp(n > 0.18), side: grp(n > 0.85) };
+}
+
+// where each strap group may run around the leg (leg island x): the traced paths
+// are clean from ~84 to ~430; outside that they run off around the body
+export const STRAP_SECTORS = { front: [300, 415, 282, 428], side: [214, 280, 200, 292], back: [100, 185, 88, 204] };
 
 /** Sock palettes lean neutral (white, black, greys, navy), like real hosiery. */
 export function sockPalette(base, rnd) {
@@ -147,6 +166,10 @@ export function setFootMask(img) {
 function topAt(p, x, y0) {
   if (!p.curve) return y0;
   const th = ((x - FRONT) / 479) * Math.PI * 2;
+  if (p.pointed) {                                        // CrossCut: a sharp V cut at the front
+    const a = Math.abs(Math.atan2(Math.sin(th), Math.cos(th))) / Math.PI;
+    return y0 + p.curve * 56 * Math.max(0, 1 - a / 0.3);
+  }
   return y0 + p.curve * 26 * (1 - Math.cos(th)) * 0.5;    // front highest, back lowest
 }
 
@@ -308,6 +331,20 @@ export function renderSocks(p, colors, uv, canvas, lib = {}, over = null) {
     });
   }
 
+  // ---- logo looped around the band (Signature)
+  if (p.bandLogo && bandH >= 10 && lib.brand?.sigLogo) {
+    for (const fx of [(x) => x, mirrorLeg]) {
+      const pts = [];
+      for (let x = LEG_X0 - 30; x <= LEG_X1 + 30; x += 3) pts.push([fx(x), topAt(p, clamp(x, LEG_X0, LEG_X1), y0) + bandH / 2]);
+      if (fx === mirrorLeg) pts.reverse();
+      ctx.save();
+      bandPath(ctx, fx);
+      ctx.clip();
+      loopLogo(ctx, lib.brand.sigLogo, pts, bandH * 0.6, contrastOn(colors.base, bandColor));
+      ctx.restore();
+    }
+  }
+
   // ---- lace top (thigh-highs / stockings): above the top edge, on the skin
   if (p.lace.on) {
     _lace = _lace || Object.assign(document.createElement('canvas'), { width: TEX, height: TEX });
@@ -342,11 +379,15 @@ export function renderSocks(p, colors, uv, canvas, lib = {}, over = null) {
   const dec = pickDecal(p.decal, lib);
   if (dec) {
     ctx.globalCompositeOperation = 'source-over';
-    const yT = topAt(p, FRONT, y0);
-    const spots = [
-      { x: FRONT, y: yT + bandH, angle: 0, below: true, pair: true, legPair: true, bow: 1, logo: 1, room: 120 },
-      { x: 246, y: yT + bandH, angle: 0, below: true, pair: true, legPair: true, bow: 1, logo: 1, room: 120 },
-    ];
+    // on the band when there is one (centred on it), else just under the top edge
+    const onBand = bandH >= 14;
+    const spot = (x) => onBand
+      ? { x, y: topAt(p, x, y0) + bandH / 2, angle: 0, centre: true, pair: true, bow: 1, logo: 1, room: bandH * 2.4 }
+      : { x, y: topAt(p, x, y0), angle: 0, below: true, pair: true, bow: 1, logo: 1, room: 120 };
+    const below = (x) => ({ x, y: topAt(p, x, y0), angle: 0, below: true, pair: true, bow: 1, logo: 1, room: 120 });
+    const spots = onBand ? [spot(FRONT), spot(246)] : [below(FRONT), below(246)];
+    // a band too narrow for this decal: fall back to just under it
+    if (onBand) spots.push(...[FRONT, 246].map((x) => ({ ...below(x), y: topAt(p, x, y0) + bandH })));
     placeDecal(ctx, dec, p.decal, spots, colors, undefined, mirrorLeg);
   }
   return canvas;
@@ -402,6 +443,13 @@ function drawBow(ctx, x, y, s, rgb) {
 
 function drawGarters(ctx, p, y0, bandH, colors, lib) {
   const g = p.garter;
+  // bows use the bow decal (falls back to a drawn bow only if it is missing)
+  const bowDec = (lib.decals || []).find((d) => /bow/i.test(d.name));
+  const bow = (c, x, y, h, rgb, under) => {
+    const col = contrastOn(rgb, under);
+    if (bowDec) drawDecal(c, bowDec, x, y, h, 0, col);
+    else drawBow(c, x, y, h * 0.45, col);
+  };
   const gc = g.accent ? colors.accent : colors.base;
   const dark = shade(gc, -0.13);
   const metal = HARDWARE[g.hardware] || shade(gc, 0.14);
@@ -435,7 +483,7 @@ function drawGarters(ctx, p, y0, bandH, colors, lib) {
       ctx.beginPath();
       for (let x = LEG_X0 + 4; x < LEG_X1; x += 9) { ctx.moveTo(fx(x), yb - w / 2 + 2); ctx.lineTo(fx(x + 2), yb + w / 2 - 2); }
       ctx.stroke();
-      if (g.thighBow) drawBow(ctx, fx(FRONT), yb, w * 0.9, g.accent ? colors.base : colors.accent);
+      if (g.thighBow) bow(ctx, fx(FRONT), yb, w * 1.5, g.accent ? colors.base : colors.accent, gc);
     }
     ctx.restore();
     return;
@@ -456,7 +504,7 @@ function drawGarters(ctx, p, y0, bandH, colors, lib) {
     lctx.globalCompositeOperation = 'source-over';
     lctx.clearRect(0, 0, TEX, TEX);
     const pts = []; for (let x = CXh; x <= HX1 + 6; x += 3) pts.push([x, beltBot(x) - 3]);
-    drawLace(lctx, pts, 1, { style: g.ruffle, width: lerp(10, 18, g.spread), scale: 1 }, { lace: colors.lace || colors.accent, laceShade: colors.laceShade || dark }, true);
+    drawLace(lctx, pts, 1, { style: g.ruffle, width: g.laceW || 14, scale: 1 }, { lace: colors.lace || colors.accent, laceShade: colors.laceShade || dark }, true);
     ctx.drawImage(_lace, 0, 0);
   }
   ctx.fillStyle = css(gc);
@@ -486,18 +534,22 @@ function drawGarters(ctx, p, y0, bandH, colors, lib) {
   if (!_seam) { ctx.restore(); return; }
 
   // ---- straps: around-the-leg positions (leg x): front ~370, outer side ~246, back ~125
-  const spread = lerp(0.7, 1.15, g.spread);
-  const slots = g.count === 1 ? [355] : g.count === 2 ? [248 + 125 * spread, 248 - 118 * spread] : [248 + 125 * spread, 248, 248 - 118 * spread];
-  const tilt = g.tilt * 1.6;                       // leg px of travel per cm of height
-  for (const a0 of slots) {
+  for (const key of ['front', 'side', 'back']) {
+    const S = g[key];
+    if (!S?.on) continue;
+    const [p0, p1, lo, hi] = STRAP_SECTORS[key];
+    const w = S.width / 2;
+    const tilt = S.lean * 1.6;                     // leg px of travel per cm of height
+    // keep the whole strap (both edges, at its widest) inside its sector
+    const wMax = w * (1 + S.taper);
+    const clampA = (a) => clamp(a, lo + wMax, hi - wMax);
+    const a0 = clampA(lerp(p0, p1, S.pos));
     const yT = topAt(p, a0, y0);
-    const clampA = (a) => clamp(a, 40, 470);
     // leg part: clasp at the stocking top -> seam.  Both strap edges are carried
     // across the seam separately (each to the exact same 3D point on the hip), and
     // traced straight up the body from there, so the two sides meet pixel for pixel.
     const seamA = clampA(a0 + tilt * ((yT - legSeam(a0).y) / 7.6));
     const ls = legSeam(seamA);
-    const w = g.strap / 2;
     const legL = [[a0 - w, yT + 4], [seamA - w, legSeam(seamA - w).y]];
     const legR = [[a0 + w, yT + 4], [seamA + w, legSeam(seamA + w).y]];
     for (const e of [legL, legR]) {                 // run 5px on into the gutter
@@ -508,7 +560,7 @@ function drawGarters(ctx, p, y0, bandH, colors, lib) {
     const hipL = [], hipR = [], hip = [];
     let reached = false;
     for (let k = 0; k < 40; k++) {
-      const ww = w * (1 + g.taper * (k / 14) ** 2);
+      const ww = w * (1 + S.taper * Math.min(1, (k / 14) ** 2));
       const c = clampA(seamA + tilt * k);
       const q = hipAt(c, k), qL = hipAt(c - ww, k), qR = hipAt(c + ww, k);
       if (!q || !qL || !qR) break;
@@ -599,7 +651,7 @@ function drawGarters(ctx, p, y0, bandH, colors, lib) {
           ctx.fillRect(-w, -w, w * 2, w * 2);
         }
       });
-      if (g.clasp === 'bow') drawBow(ctx, cx, cy - w * 2.4, Math.max(8, w * 1.4), g.accent ? colors.base : colors.accent);
+      if (g.clasp === 'bow') bow(ctx, cx, cy - w * 2.2, Math.max(16, w * 2.6), g.accent ? colors.base : colors.accent, gc);
     }
   }
   ctx.restore();

@@ -14,6 +14,7 @@
 import { TEX, CX, HW, mulberry32, drawLace, LACE_STYLES, pickPrint, pickDecal, placeDecal } from './generator.js';
 import { drawPrint } from './prints.js';
 import { loopLogo } from './decals.js';
+import { contrastOn } from './color.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -354,14 +355,27 @@ export function renderBra(p, colors, uv, canvas, lib = {}) {
     ctx.stroke();
   }
 
-  // ---- logo looped around the band (Signature)
+  // ---- logo looped around the band (Signature): an elastic band along the bottom
+  // hem, all the way around, with the logo repeating on it (like the panties' waistband)
   if (p.bandLogo && lib.brand?.sigLogo) {
-    const pts = [];
-    for (let x = SEAM + 10; x >= X0; x -= 3) pts.push([mirrorX(x), (g.at(g.Top, x) + g.at(g.Bot, x)) / 2]);
-    for (let x = X0 + 3; x <= SEAM + 10; x += 3) pts.push([x, (g.at(g.Top, x) + g.at(g.Bot, x)) / 2]);
-    const bh = Math.min(...[CX + 40, 1300, 1500].map((x) => g.at(g.Bot, x) - g.at(g.Top, x)));
+    const hem = (x) => g.Hem[clamp(Math.round(x) - X0, 0, g.Hem.length - 1)];
+    let room = Infinity;
+    for (let x = X0; x <= SEAM; x += 4) room = Math.min(room, hem(x) - g.at(g.T, x));
+    const bh = clamp(room - 4, 10, 26);
+    const bandRgb = colors.accent;
     ctx.globalCompositeOperation = 'source-atop';
-    loopLogo(ctx, lib.brand.sigLogo, pts, Math.max(8, bh * 0.55), p.bandAccent.on ? colors.base : colors.accent);
+    ctx.fillStyle = css(bandRgb);
+    ctx.beginPath();
+    for (let x = X0; x <= X1; x++) (x === X0 ? ctx.moveTo(x, hem(x) - bh) : ctx.lineTo(x, hem(x) - bh));
+    for (let x = X1; x >= X0; x--) ctx.lineTo(x, hem(x) + 4);
+    for (let x = X0; x <= X1; x++) ctx.lineTo(mirrorX(x), hem(x) + 4);
+    for (let x = X1; x >= X0; x--) ctx.lineTo(mirrorX(x), hem(x) - bh);
+    ctx.closePath();
+    ctx.fill();
+    const pts = [];
+    for (let x = SEAM + 10; x >= X0; x -= 3) pts.push([mirrorX(x), hem(x) - bh / 2]);
+    for (let x = X0 + 3; x <= SEAM + 10; x += 3) pts.push([x, hem(x) - bh / 2]);
+    loopLogo(ctx, lib.brand.sigLogo, pts, bh * 0.62, contrastOn(colors.base, bandRgb));
   }
   // ---- decal
   const dec = pickDecal(p.decal, lib);
@@ -374,6 +388,9 @@ export function renderBra(p, colors, uv, canvas, lib = {}) {
       { x: CX, y: mid(CX), angle: 0, centre: true, bow: 1, logo: 1, room: bandH(CX) * 2.4 },                          // front band
       { x: SEAM, y: mid(SEAM - 2), angle: 0, centre: true, seam: true, bow: 1, logo: 1, room: bandH(SEAM - 2) * 2.4 }, // back band
     ];
+    // side panels under the arms (a pair): roomy on most bras, good for wordmarks
+    const xs = 1420, hemS = g.Hem[clamp(xs - X0, 0, g.Hem.length - 1)], tS = g.at(g.T, xs);
+    spots.push({ x: xs, y: (tS + hemS) / 2, angle: 0, centre: true, pair: true, bow: 0, logo: 1, room: (hemS - tS) * 1.1 });
     if (p.straps.style !== 'none') spots.push({ x: g.xP, y: g.yPeak + 14, angle: 0, below: true, pair: true, bow: 1, logo: 0, room: 80 }); // strap base
     placeDecal(ctx, dec, p.decal, spots, colors);
   }

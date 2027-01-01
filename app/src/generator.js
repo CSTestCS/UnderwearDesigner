@@ -30,6 +30,7 @@ const DU = UMAX / (N - 1);
 const I_SEAM = Math.round(1 / DU);
 
 import { drawPrint } from './prints.js';
+import { contrastOn } from './color.js';
 import { drawDecal, loopLogo } from './decals.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -1199,7 +1200,7 @@ export function renderDesign(p, colors, uv, canvas, lib = {}) {
     const pts = [];
     for (let i = Math.round(1.02 / DU); i >= 0; i -= 2) pts.push([mirrorX(xOf(i * DU)), g.T[i] + w / 2]);
     for (let i = 2; i <= Math.round(1.02 / DU); i += 2) pts.push([xOf(i * DU), g.T[i] + w / 2]);
-    loopLogo(ctx, lib.brand.sigLogo, pts, w * 0.62, colors.base);
+    loopLogo(ctx, lib.brand.sigLogo, pts, w * 0.62, contrastOn(colors.base, colors.accent));
   }
   // ---- decal (bow, logo) at a spot that makes sense for it
   ctx.globalCompositeOperation = 'source-over';
@@ -1443,13 +1444,19 @@ function underwearSpots(g, uv, top, legIn, dec) {
 function placeDecal(ctx, dec, dp, spots, colors, baseH, mir = mirrorX) {
   const logo = isLogo(dec);
   const h0 = baseH || (logo ? 30 : 27) * (dp.scale || 1);
-  const fit = spots.filter((s) => (logo ? s.logo : s.bow) && s.room > h0 * (s.centre ? 2.2 : 1.6));
+  const ok = spots.filter((s) => (logo ? s.logo : s.bow));
+  let fit = ok.filter((s) => s.room > h0 * (s.centre ? 2.2 : 1.6));
+  // nowhere it fits at full size: use the roomiest spot (it is drawn smaller) rather
+  // than leaving a branded piece without its logo
+  if (!fit.length && ok.length) fit = [ok.reduce((a, b) => (b.room > a.room ? b : a))];
   if (!fit.length) return;
   const s = fit[Math.min(fit.length - 1, Math.floor((dp.anchor || 0) * fit.length))];
   const h = Math.min(h0, s.room * 0.42);
   const y = s.below ? s.y + h * 0.62 : s.above ? s.y - h * 0.55 : s.y;
-  const rgb = dp.tint === false ? null : logo ? colors.accent : colors.accent;
   const x = s.u === undefined ? s.x : xOf(s.u);
+  // stand out from what is underneath (sampled from the canvas)
+  let rgb = dp.tint === false ? null : colors.accent;
+  if (rgb) rgb = contrastOn(rgb, sampleUnder(ctx, x, y, h) || colors.base);
   if (s.seam) {
     drawDecal(ctx, dec, x, y, h, 0, rgb);
     drawDecal(ctx, dec, mir(x), y, h, 0, rgb);   // the other edge of the same seam
@@ -1459,3 +1466,14 @@ function placeDecal(ctx, dec, dp, spots, colors, baseH, mir = mirrorX) {
   }
 }
 export { placeDecal };
+
+/** Average colour of the painted (opaque) pixels in an h x h box at (x, y). */
+function sampleUnder(ctx, x, y, h) {
+  const r = Math.max(2, Math.round(h / 2));
+  const x0 = Math.max(0, Math.round(x - r)), y0 = Math.max(0, Math.round(y - r));
+  const d = ctx.getImageData(x0, y0, 2 * r, 2 * r).data;
+  let n = 0;
+  const sum = [0, 0, 0];
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { sum[0] += d[i]; sum[1] += d[i + 1]; sum[2] += d[i + 2]; n++; }
+  return n > (d.length / 4) * 0.25 ? sum.map((v) => v / n) : null;
+}
