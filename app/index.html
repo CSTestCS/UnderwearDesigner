@@ -13,6 +13,7 @@
       <button id="btnRandom" class="primary" title="Space — randomizes every piece that isn't kept">Randomize</button>
       <button id="btnExport" title="Ctrl+S on the Underwear tab">Export underwear PNG…</button>
       <button id="btnExportBra" title="Ctrl+S on the Bra tab">Export bra PNG…</button>
+      <button id="btnExportSocks" title="Ctrl+S on the Socks tab">Export socks PNG…</button>
     </div>
     <div id="status"></div>
   </header>
@@ -22,10 +23,16 @@
       <div class="tabs">
         <button class="tab on" data-tab="underwear">Underwear</button>
         <button class="tab" data-tab="bra">Bra</button>
+        <button class="tab" data-tab="socks">Socks</button>
       </div>
       <div class="tabpane" id="tab-underwear">
         <div class="piece-lock"><button id="lockUnderwear" class="lock wide" title="Keep the whole underwear when randomizing"><span class="ico"></span> Keep this underwear</button></div>
         <div class="cut-name">Cut: <b id="cutName"></b></div>
+        <section>
+          <div class="row-head" id="brandHead"><label>Brand</label></div>
+          <select id="brandSelect"></select>
+          <div class="hint" id="brandBlurb"></div>
+        </section>
         <section>
           <h2>Shape</h2>
           <div id="shape"></div>
@@ -87,6 +94,32 @@
           </div>
         </section>
       </div>
+      <div class="tabpane" id="tab-socks" hidden>
+        <div class="piece-lock"><button id="lockSocks" class="lock wide" title="Keep the whole pair when randomizing"><span class="ico"></span> Keep these socks</button></div>
+        <div class="cut-name">Style: <b id="sockName"></b></div>
+        <section>
+          <h2>Shape</h2>
+          <div id="sockShape"></div>
+        </section>
+        <section>
+          <h2>Details</h2>
+          <div id="sockDetails"></div>
+        </section>
+        <section>
+          <h2>Colors</h2>
+          <label class="check"><input type="checkbox" id="sockMatch"> Match the underwear colors</label>
+          <div class="colors" id="sockColorRow">
+            <label>Fabric <input type="color" id="sBase"></label>
+            <label>Accent <input type="color" id="sAccent"></label>
+            <label>Ribs / shade <input type="color" id="sSeam"></label>
+            <label>Lace <input type="color" id="sLace"></label>
+          </div>
+          <div class="btns">
+            <button id="shuffleSockColors">New colors</button>
+            <button id="lockSockColors" class="lock wide" title="Keep sock colors when randomizing"><span class="ico"></span> Keep</button>
+          </div>
+        </section>
+      </div>
       <section>
         <h2>Skin</h2>
         <div class="colors">
@@ -101,6 +134,7 @@
         <h2>Preview</h2>
         <label class="check"><input type="checkbox" id="optUnderwear" checked> Show underwear</label>
         <label class="check"><input type="checkbox" id="optBra" checked> Show bra</label>
+        <label class="check"><input type="checkbox" id="optSocks" checked> Show socks</label>
         <label class="check"><input type="checkbox" id="optTail"> Show tail</label>
         <label class="check"><input type="checkbox" id="optTint" checked> Tint matched texture with the new color</label>
         <label class="check"><input type="checkbox" id="optLink" checked> Link cameras</label>

@@ -6,7 +6,10 @@ import {
   randomBaseColor, accentFor, seamFor, randomSkinTone, rgbToHex, hexToRgb, laceFor, parseSwatch, paletteFromSwatches,
 } from './color.js';
 import { preparePrint } from './prints.js';
+import { prepareDecal } from './decals.js';
+import { BRANDS, brandOf, applyBrand, applyBrandBra, brandColors } from './brands.js';
 import { randomBra, renderBra, BRA_RECT } from './bra.js';
+import { randomSocks, renderSocks, sockName, sockPalette, setFootMask, SOCK_RECT } from './socks.js';
 
 const $ = (s) => document.querySelector(s);
 const ASSETS = '../assets/';
@@ -90,6 +93,16 @@ const state = {
   braLocks: new Set(),
   braColorsLocked: false,
   braMatchColors: true,
+  socks: null,
+  sockColors: null,
+  sockLocks: new Set(),
+  sockColorsLocked: false,
+  sockMatchColors: false,
+  keepSocks: false,
+  showSocks: true,
+  sockMatches: [],
+  sockMatchIndex: 0,
+  sockName: '',
   keepUnderwear: false,
   keepBra: false,
   showUnderwear: true,
@@ -126,7 +139,8 @@ const SLIDERS = [
   { key: 'wrinkleOpacity', label: 'Wrinkle opacity', lo: 'blended', hi: 'strong' },
 ];
 
-let prints = [], swatches = [];
+let prints = [], swatches = [], decals = [], brandLib = {};
+let sockRefs = [], sockCanvas;
 let uv, viewers, refs = [], braRefs = [], genCanvas, braCanvas, skinBody, skinFace, skinBase, refTintCanvas, braRefTintCanvas;
 
 /* ------------------------------------------------------------------ */
@@ -137,7 +151,7 @@ async function boot() {
   buildPanel();
   status('Loading model…');
   const libsReady = loadLibraries();
-  const [vrmBuf, island, allowed, refList, braRefList, remap, shapeMap] = await Promise.all([
+  const [vrmBuf, island, allowed, refList, braRefList, remap, shapeMap, sockRefList, footMask] = await Promise.all([
     fetchBuf(ASSETS + 'model.vrm'),
     loadBitmap(ASSETS + 'uv_island.png'),
     loadBitmap(ASSETS + 'uv_allowed.png'),
@@ -145,12 +159,16 @@ async function boot() {
     fetch('dist/bra_references.json').then((r) => r.json()),
     fetchBuf(ASSETS + 'leg_remap.bin'),
     loadBitmap(ASSETS + 'shape_map.png'),
+    fetch('dist/sock_references.json').then((r) => r.json()),
+    loadBitmap(ASSETS + 'foot_mask.png'),
   ]);
+  setFootMask(footMask);
   const islandC = toCanvas(island);
   uv = new UVLayout(islandC.getContext('2d').getImageData(0, 0, 2048, 2048), toCanvas(allowed), remap);
   uv.setShape(toCanvas(shapeMap).getContext('2d').getImageData(0, 0, shapeMap.width, shapeMap.height));
   genCanvas = canvas();
   braCanvas = canvas();
+  sockCanvas = canvas();
   braRefTintCanvas = canvas();
   skinBody = canvas();
   skinFace = canvas(1024, 1024);
@@ -174,6 +192,7 @@ async function boot() {
   status('Indexing your reference textures…');
   refs = await loadReferences(refList, 'references/', undefined);
   braRefs = await loadReferences(braRefList, 'bra_references/', BRA_RECT);
+  sockRefs = await loadReferences(sockRefList, 'sock_references/', SOCK_RECT, true);
 
   randomize();
   status('');
@@ -181,9 +200,128 @@ async function boot() {
 }
 
 function fillPrintSelect() {
-  const sel = $('#printSelect');
-  if (!sel) return;
-  sel.innerHTML = prints.map((p, i) => `<option value="${i}">${p.name}${p.user ? ' (yours)' : ''}</option>`).join('');
+  for (const sel of document.querySelectorAll('.print-select')) {
+    sel.innerHTML = prints.map((p, i) => `<option value="${i}">${p.name}${p.user ? ' (yours)' : ''}</option>`).join('');
+  }
+  for (const sel of document.querySelectorAll('.decal-select')) {
+    sel.innerHTML = decals.map((d, i) => `<option value="${i}">${d.name}${d.user ? ' (yours)' : ''}</option>`).join('');
+  }
+  if (state.design) syncPanel();
+}
+
+const ANCHORS_NOTE = 'Placed where it fits: waist front/back, hips, leg openings, cheek, gore, band or strap base';
+
+/** Print controls for a piece ('underwear' | 'bra'); get() returns its params. */
+function printRow(get, piece, locks) {
+  const P = () => get().print;
+  const pr = document.createElement('div');
+  pr.className = 'row';
+  const ph = document.createElement('div');
+  ph.className = 'row-head';
+  ph.appendChild(lockButton('print', (on) => (on ? locks.add('print') : locks.delete('print'))));
+  const pl = document.createElement('label');
+  pl.className = 'check';
+  pl.innerHTML = '<input type="checkbox"> Print';
+  const pcb = pl.querySelector('input');
+  pcb.addEventListener('change', () => { P().on = pcb.checked; pr.classList.toggle('off', !pcb.checked); queueRegen(piece); });
+  ph.appendChild(pl);
+  pr.appendChild(ph);
+  const psub = document.createElement('div');
+  psub.className = 'row sub';
+  const psel = document.createElement('select');
+  psel.className = 'print-select';
+  psel.addEventListener('change', () => { P().pick = (+psel.value + 0.5) / Math.max(1, prints.length); queueRegen(piece); });
+  psub.insertAdjacentHTML('beforeend', '<div class="row-head"><label>Pattern</label></div>');
+  psub.appendChild(psel);
+  const pchecks = document.createElement('div');
+  pchecks.className = 'seam-grid flush';
+  for (const [k, label] of [['tonal', 'Tonal (shades of the fabric)'], ['swap', 'Swap print colors']]) {
+    const l = document.createElement('label');
+    l.className = 'check';
+    l.innerHTML = `<input type="checkbox"> ${label}`;
+    const cb = l.querySelector('input');
+    cb.addEventListener('change', () => { P()[k] = cb.checked; queueRegen(piece); });
+    syncers.push(() => (cb.checked = !!P()[k]));
+    pchecks.appendChild(l);
+  }
+  psub.appendChild(pchecks);
+  pr.appendChild(psub);
+  for (const [cfg, key, min, max, step, fmt] of [
+    [{ label: 'Print scale', lo: 'small', hi: 'large' }, 'scale', 0.15, 1.5, 0.01, (v) => `${v.toFixed(2)}×`],
+    [{ label: 'Offset across', lo: '', hi: '' }, 'ox', 0, 1, 0.001],
+    [{ label: 'Offset down', lo: '', hi: '' }, 'oy', 0, 1, 0.001],
+    [{ label: 'Texture strength', lo: 'subtle', hi: 'strong' }, 'strength', 0, 1, 0.001],
+  ]) {
+    const r = sliderRow(cfg, () => P()[key], (v) => (P()[key] = v), min, max, step, fmt, piece);
+    r.classList.add('sub');
+    pr.appendChild(r);
+    syncers.push(r._sync);
+  }
+  const pbtn = document.createElement('div');
+  pbtn.className = 'btns';
+  pbtn.innerHTML = '<button>Add prints…</button><button>Open prints folder</button>';
+  pr.appendChild(pbtn);
+  syncers.push(() => {
+    pcb.checked = P().on;
+    pr.classList.toggle('off', !pcb.checked);
+    psel.value = String(Math.min(prints.length - 1, Math.floor(P().pick * prints.length)));
+  });
+  pbtn.children[0].addEventListener('click', () => addToLibrary('prints'));
+  pbtn.children[1].addEventListener('click', () => window.desktop?.openAssetFolder?.('prints'));
+  return pr;
+}
+
+/** Decal controls (bow, logos, your own). */
+function decalRow(get, piece, locks) {
+  const D = () => get().decal;
+  const row = document.createElement('div');
+  row.className = 'row';
+  const h = document.createElement('div');
+  h.className = 'row-head';
+  h.appendChild(lockButton('decal', (on) => (on ? locks.add('decal') : locks.delete('decal'))));
+  const l = document.createElement('label');
+  l.className = 'check';
+  l.innerHTML = '<input type="checkbox"> Decal';
+  const cb = l.querySelector('input');
+  cb.addEventListener('change', () => { D().on = cb.checked; row.classList.toggle('off', !cb.checked); queueRegen(piece); });
+  h.appendChild(l);
+  row.appendChild(h);
+  const sub = document.createElement('div');
+  sub.className = 'row sub';
+  const sel = document.createElement('select');
+  sel.className = 'decal-select';
+  sel.addEventListener('change', () => { D().pick = (+sel.value + 0.5) / Math.max(1, decals.length); queueRegen(piece); });
+  sub.appendChild(sel);
+  const tl = document.createElement('label');
+  tl.className = 'check';
+  tl.innerHTML = '<input type="checkbox"> Use the garment colors';
+  const tcb = tl.querySelector('input');
+  tcb.addEventListener('change', () => { D().tint = tcb.checked; queueRegen(piece); });
+  sub.appendChild(tl);
+  sub.insertAdjacentHTML('beforeend', `<div class="hint">${ANCHORS_NOTE}</div>`);
+  row.appendChild(sub);
+  for (const [cfg, key, min, max, step, fmt] of [
+    [{ label: 'Placement', lo: '', hi: '' }, 'anchor', 0, 0.999, 0.001],
+    [{ label: 'Decal size', lo: 'small', hi: 'large' }, 'scale', 0.5, 2.5, 0.01, (v) => `${v.toFixed(2)}×`],
+  ]) {
+    const r = sliderRow(cfg, () => D()[key], (v) => (D()[key] = v), min, max, step, fmt, piece);
+    r.classList.add('sub');
+    row.appendChild(r);
+    syncers.push(r._sync);
+  }
+  const btn = document.createElement('div');
+  btn.className = 'btns';
+  btn.innerHTML = '<button>Add decals…</button><button>Open decals folder</button>';
+  row.appendChild(btn);
+  btn.children[0].addEventListener('click', () => addToLibrary('decals'));
+  btn.children[1].addEventListener('click', () => window.desktop?.openAssetFolder?.('decals'));
+  syncers.push(() => {
+    cb.checked = !!D().on;
+    row.classList.toggle('off', !cb.checked);
+    tcb.checked = D().tint !== false;
+    sel.value = String(Math.min(decals.length - 1, Math.floor((D().pick || 0) * decals.length)));
+  });
+  return row;
 }
 
 /* ---- print / swatch libraries: bundled assets plus the user's own ---- */
@@ -233,10 +371,34 @@ async function loadSwatches() {
   swatches = [...out.values()];
 }
 
+async function loadDecals() {
+  const out = new Map();
+  for (const e of await libraryEntries('decals')) {
+    try {
+      const bmp = await createImageBitmap(await e.blob());
+      const d = prepareDecal(bmp, e.name);
+      bmp.close();
+      if (d) out.set(e.name, { ...d, user: e.user });
+    } catch (err) { console.warn('decal failed', e.name, err); }
+  }
+  decals = [...out.values()];
+}
+
+async function loadBrandAssets() {
+  const img = async (f) => createImageBitmap(await (await fetch(ASSETS + 'brand/' + f)).blob());
+  const [logo, s, sp, th] = await Promise.all(['SignatureLogo.png', 'SignatureS.png', 'SignaturePrint.png', 'Thatcher.png'].map(img));
+  brandLib = {
+    sigLogo: prepareDecal(logo, 'Signature logo'),
+    sigS: prepareDecal(s, 'Signature S'),
+    sigPrint: preparePrint(sp, 'Signature'),
+    thatcher: { ...preparePrint(th, 'Thatcher'), fixed: true },
+  };
+}
+
 async function loadLibraries() {
-  await Promise.all([loadPrints(), loadSwatches()]);
+  await Promise.all([loadPrints(), loadSwatches(), loadDecals(), loadBrandAssets()]);
   fillPrintSelect();
-  $('#libInfo').textContent = `${prints.length} prints · ${swatches.length} swatches`;
+  $('#libInfo').textContent = `${prints.length} prints · ${swatches.length} swatches · ${decals.length} decals`;
 }
 
 async function addToLibrary(kind) {
@@ -244,11 +406,11 @@ async function addToLibrary(kind) {
   const r = await window.desktop.addAssets(kind);
   if (!r.length) return;
   await loadLibraries();
-  toast(kind === 'prints' ? `Prints: ${prints.length}` : `Swatches: ${swatches.length}`);
-  regenerate('underwear');
+  toast(kind === 'prints' ? `Prints: ${prints.length}` : kind === 'decals' ? `Decals: ${decals.length}` : `Swatches: ${swatches.length}`);
+  regenerate('both');
 }
 
-async function loadReferences(list, dir, rect) {
+async function loadReferences(list, dir, rect, withColor = false) {
   const out = [];
   let i = 0;
   for (const r of list) {
@@ -260,13 +422,26 @@ async function loadReferences(list, dir, rect) {
       const bmp = await createImageBitmap(blob);
       if (bmp.width !== 2048 || bmp.height !== 2048) { bmp.close(); continue; }
       const mask = coverageMask(bmp, rect);
+      const avg = withColor ? opaqueAverage(bmp) : null;
       bmp.close();
-      out.push({ ...r, blob, mask, bitmap: null });
+      out.push({ ...r, blob, mask, avg, bitmap: null });
     } catch (e) {
       console.warn('reference failed', r.file, e);
     }
   }
   return out;
+}
+
+/** Average colour of the opaque pixels (for tinting multi-coloured references). */
+function opaqueAverage(bmp) {
+  const c = canvas(128, 128);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(bmp, 0, 0, 128, 128);
+  const d = ctx.getImageData(0, 0, 128, 128).data;
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { sum[0] += d[i]; sum[1] += d[i + 1]; sum[2] += d[i + 2]; n++; }
+  return n ? sum.map((v) => v / n) : [128, 128, 128];
 }
 
 /* ------------------------------------------------------------------ */
@@ -302,41 +477,66 @@ function randomize() {
     state.bra = randomBra(newSeed(), keep);
     if (!state.braColorsLocked || !state.braColors) state.braColors = paletteFrom(mulberry32(state.bra.seed ^ 0x77));
   }
+  if (!state.keepSocks || !state.socks) {
+    const keep = {};
+    for (const k of state.sockLocks) keep[k] = state.socks?.[k];
+    state.socks = randomSocks(newSeed(), keep);
+    if (!state.sockColorsLocked || !state.sockColors) {
+      const r = mulberry32(state.socks.seed ^ 0x99);
+      state.sockColors = sockPalette(paletteFrom(r), r);
+    }
+  }
   if (!state.skinLocked || !state.skin) state.skin = randomSkinTone(rnd);
   syncPanel();
   applySkin();
   regenerate('both');
 }
 
-const braColors = () => (state.braMatchColors ? state.colors : state.braColors);
+const sockColors = () => (state.sockMatchColors ? (state.effColors || state.colors) : state.sockColors);
+const braColors = () => (state.braMatchColors ? (state.effColors || state.colors) : brandColors(state.braColors, state.design?.brand));
 
-let lastBraKey = '';
+let lastBraKey = '', lastSockKey = '';
 let matchTimer = 0;
 function regenerate(which = 'both', { immediateMatch = true } = {}) {
   const t0 = performance.now();
   let changed = false;
-  if (which !== 'bra') {
-    const res = renderDesign(state.design, state.colors, uv, genCanvas, { prints });
-    state.cut = cutName(state.design, res.geometry, uv);
-    $('#cutName').textContent = state.cut;
-    $('#viewCut').textContent = '· ' + state.cut;
+  const brand = state.design.brand || 'none';
+  state.effColors = brandColors(state.colors, brand);
+  const lib = { prints, decals, brand: brandLib };
+  if (which === 'both' || which === 'underwear') {
+    const eff = applyBrand(state.design, brand);
+    const res = renderDesign(eff, state.effColors, uv, genCanvas, lib);
+    state.cut = cutName(eff, res.geometry, uv);
+    const bn = brand === 'none' ? '' : brandOf(brand).name + ' ';
+    $('#cutName').textContent = bn + state.cut;
+    $('#viewCut').textContent = '· ' + bn + state.cut;
     changed = true;
   }
   // the bra only needs redrawing when it changed, or when it borrows colours that changed
-  const braKey = JSON.stringify([state.bra, braColors()]);
+  const braKey = JSON.stringify([state.bra, braColors(), brand, prints.length, decals.length]);
   let braChanged = false;
-  if (which !== 'underwear' || braKey !== lastBraKey) {
-    renderBra(state.bra, braColors(), uv, braCanvas);
+  if (which === 'both' || which === 'bra' || braKey !== lastBraKey) {
+    renderBra(applyBrandBra(state.bra, brand, state.bra.seed), braColors(), uv, braCanvas, lib);
     lastBraKey = braKey;
     braChanged = true;
   }
+  const sockKey = JSON.stringify([state.socks, sockColors(), prints.length, decals.length]);
+  let sockChanged = false;
+  if (which === 'both' || which === 'socks' || sockKey !== lastSockKey) {
+    renderSocks(state.socks, sockColors(), uv, sockCanvas, lib);
+    state.sockName = sockName(state.socks);
+    $('#sockName').textContent = state.sockName;
+    lastSockKey = sockKey;
+    sockChanged = true;
+  }
   composeMain();
   drawPreview();
-  $('#seed').textContent = `#${hex8(state.design.seed)} · bra #${hex8(state.bra.seed)}`;
+  $('#seed').textContent = `#${hex8(state.design.seed)} · bra #${hex8(state.bra.seed)} · socks #${hex8(state.socks.seed)}`;
   // matching + the matched (tinted) reference: deferred while sliders are being dragged
   const doMatch = () => {
     if (changed) findMatches();
     if (braChanged) findBraMatches();
+    if (sockChanged) findSockMatches();
     compose();
   };
   clearTimeout(matchTimer);
@@ -356,7 +556,7 @@ function applySkin() {
 
 // the reference textures are flat navy with darker details: tint by ratio
 const NAVY = [27, 42, 52];
-const tintFactor = (c) => c.base.map((v, i) => Math.max(v, 6) / NAVY[i]);
+const tintFactor = (c) => (c === state.colors ? state.effColors || c : c).base.map((v, i) => Math.max(v, 6) / NAVY[i]);
 
 function findMatches() {
   const m = coverageMask(genCanvas);
@@ -378,6 +578,16 @@ function findBraMatches() {
   renderMatchList();
 }
 
+function findSockMatches() {
+  const m = coverageMask(sockCanvas, SOCK_RECT);
+  state.sockMatches = sockRefs
+    .map((r, i) => ({ i, score: similarity(m, r.mask) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+  state.sockMatchIndex = 0;
+  renderMatchList();
+}
+
 async function refBitmap(r) {
   if (!r.bitmap) r.bitmap = await createImageBitmap(r.blob);
   return r.bitmap;
@@ -385,7 +595,7 @@ async function refBitmap(r) {
 
 let composeToken = 0;
 function composeMain() {
-  viewers[0].setBodyLayers([skinBody, state.showUnderwear ? genCanvas : null, state.showBra ? braCanvas : null]);
+  viewers[0].setBodyLayers([skinBody, state.showSocks ? sockCanvas : null, state.showUnderwear ? genCanvas : null, state.showBra ? braCanvas : null]);
 }
 
 // tinted copies of matched references, keyed by reference + tint
@@ -406,35 +616,39 @@ async function compose() {
   const token = ++composeToken;
   composeMain();
   const mu = state.matches[state.matchIndex], mb = state.braMatches[state.braMatchIndex];
-  const ru = mu && refs[mu.i], rb = mb && braRefs[mb.i];
-  const [bu, bb] = await Promise.all([ru ? refBitmap(ru) : null, rb ? refBitmap(rb) : null]);
+  const ms = state.sockMatches[state.sockMatchIndex];
+  const ru = mu && refs[mu.i], rb = mb && braRefs[mb.i], rs = ms && sockRefs[ms.i];
+  const [bu, bb, bs] = await Promise.all([ru ? refBitmap(ru) : null, rb ? refBitmap(rb) : null, rs ? refBitmap(rs) : null]);
   if (token !== composeToken) return;
-  let lu = state.showUnderwear ? bu : null, lb = state.showBra ? bb : null;
+  let lu = state.showUnderwear ? bu : null, lb = state.showBra ? bb : null, ls = state.showSocks ? bs : null;
+  const sockTint = rs && sockColors().base.map((v, i) => Math.max(v, 6) / Math.max(rs.avg[i], 6));
   if (state.tintMatch) {
     if (lu) lu = tinted(ru, bu, tintFactor(state.colors));
     if (lb) lb = tinted(rb, bb, tintFactor(braColors()));
+    if (ls) ls = tinted(rs, bs, sockTint);
   }
   // skip the texture upload when the matched view is unchanged
-  const key = [ru?.name, rb?.name, state.showUnderwear, state.showBra, state.tintMatch, lu && tintFactor(state.colors).join(), lb && tintFactor(braColors()).join(), state.skin.join()].join('|');
+  const key = [ru?.name, rb?.name, rs?.name, state.showUnderwear, state.showBra, state.showSocks, state.tintMatch, lu && tintFactor(state.colors).join(), lb && tintFactor(braColors()).join(), ls && sockTint.join(), state.skin.join()].join('|');
   if (key !== lastMatchKey) {
-    viewers[1].setBodyLayers([skinBody, lu, lb]);
+    viewers[1].setBodyLayers([skinBody, ls, lu, lb]);
     lastMatchKey = key;
   }
   const parts = [];
   if (ru && state.showUnderwear) parts.push(`${ru.name} <small>${Math.round(mu.score * 100)}%</small>`);
   if (rb && state.showBra) parts.push(`${rb.name} <small>${Math.round(mb.score * 100)}%</small>`);
+  if (rs && state.showSocks) parts.push(`${rs.name} <small>${Math.round(ms.score * 100)}%</small>`);
   $('#matchName').innerHTML = parts.join(' + ') || '—';
 }
 
 function drawPreview() {
   const c = $('#preview');
   const ctx = c.getContext('2d');
-  const bra = state.tab === 'bra';
-  const { x, y, w, h } = bra ? BRA_RECT : MATCH_RECT;
+  const bra = state.tab === 'bra', socks = state.tab === 'socks';
+  const { x, y, w, h } = bra ? BRA_RECT : socks ? SOCK_RECT : MATCH_RECT;
   ctx.clearRect(0, 0, c.width, c.height);
   ctx.globalAlpha = 1;
   ctx.drawImage(skinBody, x, y, w, h, 0, 0, c.width, c.height);
-  ctx.drawImage(bra ? braCanvas : genCanvas, x, y, w, h, 0, 0, c.width, c.height);
+  ctx.drawImage(bra ? braCanvas : socks ? sockCanvas : genCanvas, x, y, w, h, 0, 0, c.width, c.height);
 }
 
 /* ------------------------------------------------------------------ */
@@ -442,10 +656,12 @@ function drawPreview() {
 /* ------------------------------------------------------------------ */
 
 async function exportPng(which = 'underwear') {
-  const bra = which === 'bra';
-  const blob = await new Promise((res) => (bra ? braCanvas : genCanvas).toBlob(res, 'image/png'));
-  const camel = (state.cut || 'Underwear').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join('');
-  const name = bra ? `Bra_${hex8(state.bra.seed)}.png` : `${camel}_${hex8(state.design.seed)}.png`;
+  const bra = which === 'bra', socks = which === 'socks';
+  const blob = await new Promise((res) => (bra ? braCanvas : socks ? sockCanvas : genCanvas).toBlob(res, 'image/png'));
+  const brandName = state.design.brand && state.design.brand !== 'none' ? brandOf(state.design.brand).name + ' ' : '';
+  const camel = (brandName + (state.cut || 'Underwear')).replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join('');
+  const sockCamel = (state.sockName || 'Socks').replace(/[^A-Za-z0-9]+/g, ' ').trim().split(' ').map((w) => w[0].toUpperCase() + w.slice(1)).join('');
+  const name = bra ? `Bra_${hex8(state.bra.seed)}.png` : socks ? `${sockCamel}_${hex8(state.socks.seed)}.png` : `${camel}_${hex8(state.design.seed)}.png`;
   if (window.desktop?.savePng) {
     const r = await window.desktop.savePng(name, await blob.arrayBuffer());
     if (r.saved) toast(`Saved ${r.filePath}`);
@@ -527,6 +743,28 @@ function buildPanel() {
     shape.appendChild(row);
     syncers.push(row._sync);
   }
+
+  // new wrinkle layout without touching anything else
+  const wb = document.createElement('div');
+  wb.className = 'btns';
+  wb.innerHTML = '<button id="newWrinkles" title="New wrinkle layout, everything else stays">New wrinkles</button>';
+  shape.appendChild(wb);
+  wb.firstChild.addEventListener('click', () => {
+    state.design.wrinkleSeed = newSeed();
+    if (!(state.design.wrinkles > 0)) state.design.wrinkles = 0.5;
+    syncPanel();
+    regenerate('underwear');
+  });
+
+  // brand
+  const bsel = $('#brandSelect');
+  bsel.innerHTML = BRANDS.map((b) => `<option value="${b.id}">${b.name}</option>`).join('') + '<option value="none">No brand</option>';
+  bsel.addEventListener('change', () => { state.design.brand = bsel.value; syncPanel(); regenerate('both'); });
+  $('#brandHead').prepend(lockButton('brand', (on) => (on ? state.locks.add('brand') : state.locks.delete('brand'))));
+  syncers.push(() => {
+    bsel.value = state.design.brand || 'none';
+    $('#brandBlurb').textContent = brandOf(state.design.brand).blurb;
+  });
 
   // trim / waistband
   const det = $('#details');
@@ -645,62 +883,8 @@ function buildPanel() {
   }
   det.appendChild(seams);
 
-  // print
-  const pr = document.createElement('div');
-  pr.className = 'row';
-  const ph = document.createElement('div');
-  ph.className = 'row-head';
-  ph.appendChild(lockButton('print', (on) => (on ? state.locks.add('print') : state.locks.delete('print'))));
-  const pl = document.createElement('label');
-  pl.className = 'check';
-  pl.innerHTML = '<input type="checkbox"> Print';
-  const pcb = pl.querySelector('input');
-  pcb.addEventListener('change', () => { state.design.print.on = pcb.checked; pr.classList.toggle('off', !pcb.checked); queueRegen(); });
-  ph.appendChild(pl);
-  pr.appendChild(ph);
-  const psub = document.createElement('div');
-  psub.className = 'row sub';
-  const psel = document.createElement('select');
-  psel.id = 'printSelect';
-  psel.addEventListener('change', () => { state.design.print.pick = (+psel.value + 0.5) / Math.max(1, prints.length); queueRegen(); });
-  psub.insertAdjacentHTML('beforeend', '<div class="row-head"><label>Pattern</label></div>');
-  psub.appendChild(psel);
-  const pchecks = document.createElement('div');
-  pchecks.className = 'seam-grid flush';
-  for (const [k, label] of [['tonal', 'Tonal (shades of the fabric)'], ['swap', 'Swap print colors']]) {
-    const l = document.createElement('label');
-    l.className = 'check';
-    l.innerHTML = `<input type="checkbox"> ${label}`;
-    const cb = l.querySelector('input');
-    cb.addEventListener('change', () => { state.design.print[k] = cb.checked; queueRegen(); });
-    syncers.push(() => (cb.checked = !!state.design.print[k]));
-    pchecks.appendChild(l);
-  }
-  psub.appendChild(pchecks);
-  pr.appendChild(psub);
-  for (const [cfg, key, min, max, step, fmt] of [
-    [{ label: 'Print scale', lo: 'small', hi: 'large' }, 'scale', 0.15, 1.5, 0.01, (v) => `${v.toFixed(2)}×`],
-    [{ label: 'Offset across', lo: '', hi: '' }, 'ox', 0, 1, 0.001],
-    [{ label: 'Offset down', lo: '', hi: '' }, 'oy', 0, 1, 0.001],
-    [{ label: 'Texture strength', lo: 'subtle', hi: 'strong' }, 'strength', 0, 1, 0.001],
-  ]) {
-    const r = sliderRow(cfg, () => state.design.print[key], (v) => (state.design.print[key] = v), min, max, step, fmt);
-    r.classList.add('sub');
-    pr.appendChild(r);
-    syncers.push(r._sync);
-  }
-  const pbtn = document.createElement('div');
-  pbtn.className = 'btns';
-  pbtn.innerHTML = '<button id="addPrints">Add prints…</button><button id="openPrints">Open prints folder</button>';
-  pr.appendChild(pbtn);
-  syncers.push(() => {
-    pcb.checked = state.design.print.on;
-    pr.classList.toggle('off', !pcb.checked);
-    psel.value = String(Math.min(prints.length - 1, Math.floor(state.design.print.pick * prints.length)));
-  });
-  det.appendChild(pr);
-  pbtn.querySelector('#addPrints').addEventListener('click', () => addToLibrary('prints'));
-  pbtn.querySelector('#openPrints').addEventListener('click', () => window.desktop?.openAssetFolder?.('prints'));
+  det.appendChild(printRow(() => state.design, 'underwear', state.locks));
+  det.appendChild(decalRow(() => state.design, 'underwear', state.locks));
 
   // palette source / swatches
   $('#paletteSource').addEventListener('change', (e) => (state.paletteSource = e.target.value));
@@ -755,6 +939,7 @@ function buildPanel() {
 
   // model options
   $('#optBra').addEventListener('change', (e) => { state.showBra = e.target.checked; compose(); });
+  $('#optSocks').addEventListener('change', (e) => { state.showSocks = e.target.checked; compose(); });
   $('#optUnderwear').addEventListener('change', (e) => { state.showUnderwear = e.target.checked; compose(); });
   $('#optTail').addEventListener('change', (e) => { state.showTail = e.target.checked; viewers.forEach((v) => v.setTailVisible(state.showTail)); });
   $('#optTint').addEventListener('change', (e) => { state.tintMatch = e.target.checked; compose(); });
@@ -775,6 +960,7 @@ function buildPanel() {
   $('#btnRandom').addEventListener('click', randomize);
   $('#btnExport').addEventListener('click', () => exportPng('underwear'));
   $('#btnExportBra').addEventListener('click', () => exportPng('bra'));
+  $('#btnExportSocks').addEventListener('click', () => exportPng('socks'));
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' && e.target.type !== 'range' && e.target.type !== 'checkbox') return;
     if (e.target.tagName === 'SELECT') return;
@@ -789,6 +975,7 @@ function buildPanel() {
       document.querySelectorAll('.tab').forEach((o) => o.classList.toggle('on', o === t));
       $('#tab-underwear').hidden = state.tab !== 'underwear';
       $('#tab-bra').hidden = state.tab !== 'bra';
+      $('#tab-socks').hidden = state.tab !== 'socks';
       $('#texLabel').textContent = `(${state.tab})`;
       $('#matchKind').textContent = state.tab;
       renderMatchList();
@@ -797,8 +984,10 @@ function buildPanel() {
   );
   $('#lockUnderwear').addEventListener('click', (e) => { state.keepUnderwear = !state.keepUnderwear; e.currentTarget.classList.toggle('on', state.keepUnderwear); });
   $('#lockBra').addEventListener('click', (e) => { state.keepBra = !state.keepBra; e.currentTarget.classList.toggle('on', state.keepBra); });
+  $('#lockSocks').addEventListener('click', (e) => { state.keepSocks = !state.keepSocks; e.currentTarget.classList.toggle('on', state.keepSocks); });
 
   buildBraPanel();
+  buildSockPanel();
 }
 
 function checkRow(label, lockSet, lockKey, getOn, setOn, piece, extra = []) {
@@ -886,6 +1075,9 @@ function buildBraPanel() {
     sl({ label: 'Pattern scale', lo: 'fine', hi: 'bold' }, () => B().lace.scale, (v) => (B().lace.scale = v), 0.5, 2, 0.01, (v) => `${v.toFixed(2)}×`),
   ]));
 
+  det.appendChild(printRow(() => state.bra, 'bra', state.braLocks));
+  det.appendChild(decalRow(() => state.bra, 'bra', state.braLocks));
+
   // seams
   const seams = document.createElement('div');
   seams.className = 'row';
@@ -940,6 +1132,117 @@ function buildBraPanel() {
   });
 }
 
+function buildSockPanel() {
+  const K = () => state.socks;
+  const locks = state.sockLocks;
+  const lk = (key) => lockButton(key, (on) => (on ? locks.add(key) : locks.delete(key)));
+  const px = (v) => `${v.toFixed(1)} px`;
+  const sl = (cfg, get, set, min, max, step, fmt) => {
+    const r = sliderRow(cfg, get, set, min, max, step, fmt, 'socks');
+    syncers.push(r._sync);
+    return r;
+  };
+  const chk = (label, get, set) => {
+    const l = document.createElement('label');
+    l.className = 'check';
+    l.innerHTML = `<input type="checkbox"> ${label}`;
+    const cb = l.querySelector('input');
+    cb.addEventListener('change', () => { set(cb.checked); queueRegen('socks'); });
+    syncers.push(() => (cb.checked = !!get()));
+    return l;
+  };
+  const select = (opts, get, set) => {
+    const sel = document.createElement('select');
+    for (const [v, n] of opts) sel.insertAdjacentHTML('beforeend', `<option value="${v}">${n}</option>`);
+    sel.addEventListener('change', () => { set(sel.value); queueRegen('socks'); });
+    syncers.push(() => (sel.value = String(get())));
+    const w = document.createElement('div');
+    w.appendChild(sel);
+    return w;
+  };
+  const shape = $('#sockShape');
+  for (const [cfg, key] of [[{ key: 'length', label: 'Length', lo: 'ankle', hi: 'thigh-high' }, 'length'], [{ key: 'curve', label: 'Top edge', lo: 'straight', hi: 'curved' }, 'curve']]) {
+    const row = sl(cfg, () => K()[key], (v) => (K()[key] = v), 0, 1, 0.001);
+    row.querySelector('.row-head').prepend(lk(key));
+    shape.appendChild(row);
+  }
+  const det = $('#sockDetails');
+  det.appendChild(checkRow('Top band', locks, 'band', () => K().band.on, (v) => (K().band.on = v), 'socks', [
+    sl({ label: 'Band height' }, () => K().band.height, (v) => (K().band.height = v), 4, 70, 0.5, px),
+    chk('In accent color', () => K().band.accent, (v) => (K().band.accent = v)),
+    chk('Ribbed', () => K().band.ribbed, (v) => (K().band.ribbed = v)),
+  ]));
+  det.appendChild(checkRow('Ribbing', locks, 'ribs', () => K().ribs.on, (v) => (K().ribs.on = v), 'socks', [
+    sl({ label: 'Rib spacing', lo: 'fine', hi: 'wide' }, () => K().ribs.period, (v) => (K().ribs.period = v), 3, 16, 0.1, px),
+    sl({ label: 'Rib width' }, () => K().ribs.width, (v) => (K().ribs.width = v), 0.5, 5, 0.1, px),
+    sl({ label: 'Rib strength', lo: 'subtle', hi: 'strong' }, () => K().ribs.strength, (v) => (K().ribs.strength = v), 0.05, 1, 0.01),
+  ]));
+  const st = document.createElement('div');
+  st.className = 'row';
+  const sth = document.createElement('div');
+  sth.className = 'row-head';
+  sth.appendChild(lk('stripes'));
+  sth.insertAdjacentHTML('beforeend', '<label>Stripes</label>');
+  st.appendChild(sth);
+  for (const el of [
+    select([['none', 'None'], ['band', 'Under the band'], ['full', 'All the way down']], () => K().stripes.mode, (v) => (K().stripes.mode = v)),
+    sl({ label: 'Stripe count (under the band)' }, () => K().stripes.count, (v) => (K().stripes.count = Math.round(v)), 1, 5, 1, (v) => String(Math.round(v))),
+    sl({ label: 'Stripe width' }, () => K().stripes.width, (v) => (K().stripes.width = v), 3, 40, 0.5, px),
+    sl({ label: 'Stripe gap' }, () => K().stripes.gap, (v) => (K().stripes.gap = v), 3, 40, 0.5, px),
+  ]) { el.classList.add('sub'); st.appendChild(el); }
+  det.appendChild(st);
+  const pt = document.createElement('div');
+  pt.className = 'row';
+  const pth = document.createElement('div');
+  pth.className = 'row-head';
+  pth.appendChild(lk('pattern'));
+  pth.insertAdjacentHTML('beforeend', '<label>Knit pattern</label>');
+  pt.appendChild(pth);
+  const psel = select([['none', 'None'], ['argyle', 'Argyle'], ['dots', 'Polka dots']], () => K().pattern, (v) => (K().pattern = v));
+  psel.classList.add('sub');
+  pt.appendChild(psel);
+  det.appendChild(pt);
+  det.appendChild(checkRow('Sheer', locks, 'sheer', () => K().sheer.on, (v) => (K().sheer.on = v), 'socks', [
+    sl({ label: 'Denier', lo: 'sheer', hi: 'opaque' }, () => K().sheer.opacity, (v) => (K().sheer.opacity = v), 0.15, 0.95, 0.01),
+  ]));
+  det.appendChild(checkRow('Contrast toes', locks, 'toe', () => K().toe.on, (v) => (K().toe.on = v), 'socks'));
+  det.appendChild(checkRow('Garters (suspender belt)', locks, 'garter', () => K().garter.on, (v) => (K().garter.on = v), 'socks', [
+    sl({ label: 'Belt width' }, () => K().garter.width, (v) => (K().garter.width = v), 8, 50, 0.5, px),
+    sl({ label: 'Strap width' }, () => K().garter.strap, (v) => (K().garter.strap = v), 6, 28, 0.5, px),
+    chk('In accent color', () => K().garter.accent, (v) => (K().garter.accent = v)),
+  ]));
+  det.appendChild(checkRow('Lace top', locks, 'lace', () => K().lace.on, (v) => (K().lace.on = v), 'socks', [
+    select(LACE_STYLES.map((n, i) => [i, n]), () => K().lace.style, (v) => (K().lace.style = +v)),
+    sl({ label: 'Lace depth' }, () => K().lace.width, (v) => (K().lace.width = v), 6, 36, 0.5, px),
+    sl({ label: 'Pattern scale', lo: 'fine', hi: 'bold' }, () => K().lace.scale, (v) => (K().lace.scale = v), 0.5, 2, 0.01, (v) => `${v.toFixed(2)}×`),
+  ]));
+  det.appendChild(printRow(() => state.socks, 'socks', locks));
+  det.appendChild(decalRow(() => state.socks, 'socks', locks));
+
+  // colours
+  const syncMatch = () => $('#sockColorRow').classList.toggle('disabled', state.sockMatchColors);
+  $('#sockMatch').addEventListener('change', (e) => { state.sockMatchColors = e.target.checked; syncMatch(); syncPanel(); regenerate('socks'); });
+  for (const [id, key] of [['#sBase', 'base'], ['#sAccent', 'accent'], ['#sSeam', 'seam'], ['#sLace', 'lace']]) {
+    $(id).addEventListener('input', (e) => {
+      state.sockColors[key] = hexToRgb(e.target.value);
+      if (key === 'lace') state.sockColors.laceShade = state.sockColors.lace.map((c) => Math.round(c * 0.8));
+      queueRegen('socks');
+    });
+    syncers.push(() => ($(id).value = rgbToHex(sockColors()[key])));
+  }
+  syncers.push(syncMatch);
+  $('#shuffleSockColors').addEventListener('click', () => {
+    const r = mulberry32(newSeed());
+    state.sockColors = sockPalette(paletteFrom(r), r);
+    syncPanel();
+    regenerate('socks');
+  });
+  $('#lockSockColors').addEventListener('click', (e) => {
+    state.sockColorsLocked = !state.sockColorsLocked;
+    e.currentTarget.classList.toggle('on', state.sockColorsLocked);
+  });
+}
+
 function syncPanel() {
   for (const s of syncers) s();
 }
@@ -947,15 +1250,16 @@ function syncPanel() {
 function renderMatchList() {
   const ul = $('#matches');
   ul.innerHTML = '';
-  const bra = state.tab === 'bra';
-  const list = bra ? state.braMatches : state.matches;
-  const src = bra ? braRefs : refs;
+  const bra = state.tab === 'bra', socks = state.tab === 'socks';
+  const list = bra ? state.braMatches : socks ? state.sockMatches : state.matches;
+  const src = bra ? braRefs : socks ? sockRefs : refs;
+  const cur = bra ? state.braMatchIndex : socks ? state.sockMatchIndex : state.matchIndex;
   list.forEach((m, k) => {
     const li = document.createElement('li');
-    li.className = k === (bra ? state.braMatchIndex : state.matchIndex) ? 'on' : '';
+    li.className = k === cur ? 'on' : '';
     li.innerHTML = `<span>${src[m.i].name}</span><b>${Math.round(m.score * 100)}%</b>`;
     li.addEventListener('click', () => {
-      if (bra) state.braMatchIndex = k; else state.matchIndex = k;
+      if (bra) state.braMatchIndex = k; else if (socks) state.sockMatchIndex = k; else state.matchIndex = k;
       renderMatchList();
       compose();
     });
@@ -971,4 +1275,4 @@ boot().catch((e) => {
 });
 
 // exposed for automated checks
-window.__designer = { get uv() { return uv; }, state, get braCanvas() { return braCanvas; }, randomize, regenerate, exportPng, get genCanvas() { return genCanvas; }, get viewers() { return viewers; } };
+window.__designer = { get sockCanvas() { return sockCanvas; }, get uv() { return uv; }, state, get braCanvas() { return braCanvas; }, randomize, regenerate, exportPng, get genCanvas() { return genCanvas; }, get viewers() { return viewers; } };

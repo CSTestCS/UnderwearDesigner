@@ -11,7 +11,9 @@
 //   * racerback strap leaves the back seam around y ~360
 // Everything is drawn mirror-symmetric, so the back seam always matches.
 
-import { TEX, CX, mulberry32, drawLace, LACE_STYLES } from './generator.js';
+import { TEX, CX, HW, mulberry32, drawLace, LACE_STYLES, pickPrint, pickDecal, placeDecal } from './generator.js';
+import { drawPrint } from './prints.js';
+import { loopLogo } from './decals.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -58,6 +60,8 @@ export function randomBra(seed, keep = {}) {
   };
   // lower length (camisole): usually 0; drawn last so older seeds keep their shape
   p.length = rnd() < 0.95 ? 0 : rnd() ** 1.2;
+  p.print = { on: rnd() < 0.25, pick: rnd(), scale: lerp(0.3, 1.0, rnd()), ox: rnd(), oy: rnd(), swap: rnd() < 0.4, tonal: rnd() < 0.3, strength: rnd() };
+  p.decal = { on: rnd() < 0.15, pick: rnd(), anchor: rnd(), scale: lerp(0.8, 1.3, rnd()), tint: true };
   for (const k of Object.keys(keep)) if (keep[k] !== undefined) p[k] = structuredClone(keep[k]);
   return p;
 }
@@ -246,7 +250,7 @@ let _lace = null;
  * Render a bra into a 2048x2048 canvas (transparent elsewhere).
  * @returns {{canvas, geometry}}
  */
-export function renderBra(p, colors, uv, canvas) {
+export function renderBra(p, colors, uv, canvas, lib = {}) {
   if (canvas.width !== TEX) canvas.width = TEX;
   if (canvas.height !== TEX) canvas.height = TEX;
   const ctx = canvas.getContext('2d');
@@ -285,6 +289,20 @@ export function renderBra(p, colors, uv, canvas) {
   for (let x = X0; x <= X1; x++) ctx.lineTo(mirrorX(x), g.Hem[x - X0]);
   ctx.closePath();
   ctx.fill();
+
+  // ---- print on the garment body only (straps keep their plain colour)
+  const pr = pickPrint(p.print, lib);
+  if (pr) {
+    ctx.save();
+    ctx.beginPath();
+    curvePath(ctx, g.T);
+    for (let x = X1; x >= X0; x--) ctx.lineTo(x, g.Hem[x - X0]);
+    for (let x = X0; x <= X1; x++) ctx.lineTo(mirrorX(x), g.Hem[x - X0]);
+    ctx.closePath();
+    ctx.clip();
+    drawPrint(ctx, pr, pr.fixed ? { ...p.print, fixed: true } : p.print, colors, CX, TEX, HW);
+    ctx.restore();
+  }
 
   // ---- details on the fabric
   ctx.globalCompositeOperation = 'source-atop';
@@ -334,6 +352,30 @@ export function renderBra(p, colors, uv, canvas) {
     ctx.beginPath();
     curvePath(ctx, g.Hem);
     ctx.stroke();
+  }
+
+  // ---- logo looped around the band (Signature)
+  if (p.bandLogo && lib.brand?.sigLogo) {
+    const pts = [];
+    for (let x = SEAM + 10; x >= X0; x -= 3) pts.push([mirrorX(x), (g.at(g.Top, x) + g.at(g.Bot, x)) / 2]);
+    for (let x = X0 + 3; x <= SEAM + 10; x += 3) pts.push([x, (g.at(g.Top, x) + g.at(g.Bot, x)) / 2]);
+    const bh = Math.min(...[CX + 40, 1300, 1500].map((x) => g.at(g.Bot, x) - g.at(g.Top, x)));
+    ctx.globalCompositeOperation = 'source-atop';
+    loopLogo(ctx, lib.brand.sigLogo, pts, Math.max(8, bh * 0.55), p.bandAccent.on ? colors.base : colors.accent);
+  }
+  // ---- decal
+  const dec = pickDecal(p.decal, lib);
+  if (dec) {
+    ctx.globalCompositeOperation = 'source-over';
+    const mid = (x) => (g.at(g.Top, x) + g.at(g.Bot, x)) / 2;
+    const bandH = (x) => g.at(g.Bot, x) - g.at(g.Top, x);
+    const spots = [
+      { x: CX, y: g.at(g.T, CX), angle: 0, below: true, bow: 1, logo: 0, room: g.at(g.Top, CX) - g.at(g.T, CX) + 30 },   // centre gore
+      { x: CX, y: mid(CX), angle: 0, centre: true, bow: 1, logo: 1, room: bandH(CX) * 2.4 },                          // front band
+      { x: SEAM, y: mid(SEAM - 2), angle: 0, centre: true, seam: true, bow: 1, logo: 1, room: bandH(SEAM - 2) * 2.4 }, // back band
+    ];
+    if (p.straps.style !== 'none') spots.push({ x: g.xP, y: g.yPeak + 14, angle: 0, below: true, pair: true, bow: 1, logo: 0, room: 80 }); // strap base
+    placeDecal(ctx, dec, p.decal, spots, colors);
   }
 
   // ---- lace (rare): above the neckline and/or below the band

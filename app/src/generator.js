@@ -30,6 +30,7 @@ const DU = UMAX / (N - 1);
 const I_SEAM = Math.round(1 / DU);
 
 import { drawPrint } from './prints.js';
+import { drawDecal, loopLogo } from './decals.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -170,6 +171,7 @@ export class UVLayout {
 /* Parameters                                                          */
 /* ------------------------------------------------------------------ */
 
+export const BRAND_IDS = ['simplicity', 'regency', 'allure', 'crosscut', 'party', 'regalia', 'signature', 'thatcher'];
 export const SHAPE_KEYS = ['crotch', 'rear', 'rise', 'legShape', 'legShift', 'straightness'];
 export const LACE_STYLES = ['Scallop', 'Floral', 'Picot', 'Ruffle', 'Eyelash', 'Zigzag'];
 
@@ -226,6 +228,8 @@ export function randomDesign(seed, keep = {}) {
     tonal: rnd() < 0.3,          // print in lighter/darker shades of the fabric colour
     strength: rnd(),             // textures (heather): how visible
   };
+  p.decal = { on: rnd() < 0.12, pick: rnd(), anchor: rnd(), scale: lerp(0.8, 1.3, rnd()), tint: true };
+  p.brand = BRAND_IDS[Math.floor(rnd() * BRAND_IDS.length)];
   for (const k of Object.keys(keep)) if (keep[k] !== undefined) p[k] = structuredClone(keep[k]);
   return p;
 }
@@ -348,7 +352,23 @@ export function buildGeometry(p, uv) {
     const behind = clamp((q[0] - uP) / 0.06, 0, 1);         // fades in behind the apex
     q[1] = smin(q[1], uv.B(q[0]) + 4 - MIN_REAR * behind, 10);
   }
-  roundTurns(leg, uJ, uE, 55);
+  // CrossCut: facet the opening into straight runs between points of the curve
+  // itself, so corners turn sharp while the cut keeps its proportions
+  const sharp = clamp(p.sharp || 0, 0, 1);
+  if (sharp) {
+    const nodes = [0, 0.45, 0.8, 1, 1.35, 2].map((f) => Math.round(f * STEPS));
+    const ref = leg.map((q) => q.slice());
+    for (let n = 0; n < nodes.length - 1; n++) {
+      const k0 = nodes[n], k1 = nodes[n + 1];
+      for (let k = k0 + 1; k < k1; k++) {
+        const t = (k - k0) / (k1 - k0);
+        leg[k][0] = lerp(ref[k][0], lerp(ref[k0][0], ref[k1][0], t), sharp);
+        leg[k][1] = lerp(ref[k][1], lerp(ref[k0][1], ref[k1][1], t), sharp);
+      }
+    }
+    for (let k = 1; k < leg.length; k++) if (leg[k][0] < leg[k - 1][0]) leg[k][0] = leg[k - 1][0];
+  }
+  roundTurns(leg, uJ, uE, lerp(55, 6, sharp));
 
   const Hf = (u) => {
     if (u < uJ || u > uE) return Infinity;
@@ -382,7 +402,7 @@ export function buildGeometry(p, uv) {
   const follow0 = discOffset(H, band);            // leg curve offset by the band, along its normal
   const clear = discOffset(H, minBand);
   const T = new Float32Array(N), C = new Float32Array(N);
-  const soft = 0.035;                             // rounds the V at the front centre
+  const soft = lerp(0.035, 0.003, sharp);        // rounds the V at the front centre
   for (let i = 0; i < N; i++) {
     const u = i * DU;
     const um = u > 1 ? 2 - u : u;
@@ -405,9 +425,9 @@ export function buildGeometry(p, uv) {
   for (let it = 0; it < 10; it++) {
     for (let i = 0; i < N; i++) T[i] = Math.max(742, smin(T[i], C[i] - 6, 45));
     slopeLimit();
-    smoothSym(T, 10, 2);
+    smoothSym(T, Math.round(lerp(10, 3, sharp)), 2);
   }
-  smoothSym(T, 26, 3);
+  smoothSym(T, Math.round(lerp(26, 4, sharp)), 3);
   for (let i = 0; i < N; i++) T[i] = Math.max(742, smin(T[i], C[i] - 2, 20));
   smoothSym(T, 8, 3);
 
@@ -1127,11 +1147,8 @@ export function renderDesign(p, colors, uv, canvas, lib = {}) {
   ctx.fill();
 
   // ---- print: under everything else, so wrinkles, seams and trims cover it
-  const prints = lib.prints || [];
-  if (p.print?.on && prints.length) {
-    const pr = prints[Math.min(prints.length - 1, Math.floor(p.print.pick * prints.length))];
-    drawPrint(ctx, pr, p.print, colors, CX, TEX, HW);
-  }
+  const pr = pickPrint(p.print, lib);
+  if (pr) drawPrint(ctx, pr, pr.fixed ? { ...p.print, fixed: true } : p.print, colors, CX, TEX, HW);
 
   // ---- details only paint on existing fabric
   ctx.globalCompositeOperation = 'source-atop';
@@ -1173,6 +1190,24 @@ export function renderDesign(p, colors, uv, canvas, lib = {}) {
       offsetTop(ctx, g, w);
       ctx.stroke();
     }
+  }
+
+  // ---- logo looped around the waistband (Signature)
+  ctx.globalCompositeOperation = 'source-atop';
+  if (p.bandLogo && p.waistband.on && lib.brand?.sigLogo) {
+    const w = Math.min(p.waistband.width, Math.max(6, thin * 0.6));
+    const pts = [];
+    for (let i = Math.round(1.02 / DU); i >= 0; i -= 2) pts.push([mirrorX(xOf(i * DU)), g.T[i] + w / 2]);
+    for (let i = 2; i <= Math.round(1.02 / DU); i += 2) pts.push([xOf(i * DU), g.T[i] + w / 2]);
+    loopLogo(ctx, lib.brand.sigLogo, pts, w * 0.62, colors.base);
+  }
+  // ---- decal (bow, logo) at a spot that makes sense for it
+  ctx.globalCompositeOperation = 'source-over';
+  const dec = pickDecal(p.decal, lib);
+  if (dec) {
+    const top = p.waistband.on ? Math.min(p.waistband.width, Math.max(6, thin * 0.6)) : p.trim.on ? 3 : 0;
+    const legIn = p.trim.on ? Math.min(p.trim.width, Math.max(3, thin * 0.4)) : 0;
+    placeDecal(ctx, dec, p.decal, underwearSpots(g, uv, top, legIn, dec), colors);
   }
 
   // ---- outer trim (lace): sticks out from the edges onto the skin, under the fabric
@@ -1354,3 +1389,73 @@ export function cutName(p, g, uv) {
   else if (p.trim.on) name = 'Trimmed ' + name;
   return name;
 }
+
+/* ------------------------------------------------------------------ */
+/* Print / decal selection and decal spots (shared with the bra)       */
+/* ------------------------------------------------------------------ */
+
+/** The print to use: a brand print when forced, else one from the library. */
+export function pickPrint(pp, lib) {
+  if (!pp?.on) return null;
+  if (pp.force === 'signature') return lib.brand?.sigPrint || null;
+  if (pp.force === 'thatcher') return lib.brand?.thatcher || null;
+  const prints = lib.prints || [];
+  return prints.length ? prints[Math.min(prints.length - 1, Math.floor(pp.pick * prints.length))] : null;
+}
+
+export function pickDecal(dp, lib) {
+  if (!dp?.on) return null;
+  if (dp.force === 'sigLogo') return lib.brand?.sigLogo || null;
+  if (dp.force === 'sigS') return lib.brand?.sigS || null;
+  const decals = lib.decals || [];
+  if (dp.force === 'bow') return decals.find((d) => /bow/i.test(d.name)) || decals[0] || null;
+  return decals.length ? decals[Math.min(decals.length - 1, Math.floor(dp.pick * decals.length))] : null;
+}
+
+const isLogo = (dec) => dec.w / dec.h > 1.8;      // wide images read as wordmarks
+
+/** Candidate spots on briefs: [{x, y, angle, pair, seam, logo, bow, room}] (right half). */
+function underwearSpots(g, uv, top, legIn, dec) {
+  const T = (u) => Tat(g, u);
+  const bottom = (u) => {
+    const h = g.Hf(u);
+    return isFinite(h) ? h : u < g.uJ ? uv.tipY : uv.B(u) + 4;
+  };
+  const slope = (u) => Math.atan2(T(u + 0.01) - T(u - 0.01), 0.02 * HW);
+  const spots = [];
+  // centre front, just under the waist
+  spots.push({ u: 0, y: T(0) + top, angle: 0, below: true, bow: 1, logo: 1, room: bottom(0.01) - T(0) - top });
+  // hips, on the waist line (a pair)
+  const uh = clamp(g.uP, 0.3, 0.62);
+  spots.push({ u: uh, y: T(uh) + top, angle: slope(uh), below: true, pair: true, bow: 1, logo: 1, room: bottom(uh) - T(uh) - top });
+  // centre back, under the waist, straddling the butt seam
+  spots.push({ u: 1, y: T(1) + top, angle: 0, below: true, seam: true, bow: 1, logo: 1, room: uv.B(1) - T(1) - top });
+  // on the leg opening at its highest point (a pair)
+  spots.push({ u: g.uP, y: g.yPeak - legIn, angle: 0, above: true, pair: true, bow: 1, logo: 0, room: g.yPeak - T(g.uP) - top });
+  // wordmarks: across one cheek, or low on the front panel
+  const uc = 0.8;
+  spots.push({ u: uc, y: (T(uc) + bottom(uc)) / 2, angle: slope(uc) * 0.5, centre: true, bow: 0, logo: 1, room: bottom(uc) - T(uc) - top });
+  spots.push({ u: 0, y: lerp(T(0) + top, g.yJ, 0.5), angle: 0, centre: true, bow: 0, logo: 1, room: g.yJ - T(0) - top });
+  return spots;
+}
+
+/** Choose a spot the decal fits and draw it (pairs mirrored, seam spots split). */
+function placeDecal(ctx, dec, dp, spots, colors, baseH, mir = mirrorX) {
+  const logo = isLogo(dec);
+  const h0 = baseH || (logo ? 30 : 27) * (dp.scale || 1);
+  const fit = spots.filter((s) => (logo ? s.logo : s.bow) && s.room > h0 * (s.centre ? 2.2 : 1.6));
+  if (!fit.length) return;
+  const s = fit[Math.min(fit.length - 1, Math.floor((dp.anchor || 0) * fit.length))];
+  const h = Math.min(h0, s.room * 0.42);
+  const y = s.below ? s.y + h * 0.62 : s.above ? s.y - h * 0.55 : s.y;
+  const rgb = dp.tint === false ? null : logo ? colors.accent : colors.accent;
+  const x = s.u === undefined ? s.x : xOf(s.u);
+  if (s.seam) {
+    drawDecal(ctx, dec, x, y, h, 0, rgb);
+    drawDecal(ctx, dec, mir(x), y, h, 0, rgb);   // the other edge of the same seam
+  } else {
+    drawDecal(ctx, dec, x, y, h, s.angle, rgb);
+    if (s.pair) drawDecal(ctx, dec, mir(x), y, h, -s.angle, rgb);
+  }
+}
+export { placeDecal };

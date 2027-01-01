@@ -64,7 +64,7 @@ app.whenReady().then(() => {
   });
 
   // ---- user print / swatch libraries
-  const KINDS = new Set(['prints', 'swatches']);
+  const KINDS = new Set(['prints', 'swatches', 'decals']);
   const libDir = async (kind) => {
     if (!KINDS.has(kind)) throw new Error('bad kind');
     const dir = path.join(app.getPath('userData'), kind);
@@ -83,7 +83,7 @@ app.whenReady().then(() => {
     const dir = await libDir(kind);
     const win = BrowserWindow.fromWebContents(event.sender);
     const { canceled, filePaths } = await dialog.showOpenDialog(win, {
-      title: kind === 'prints' ? 'Add print textures' : 'Add palette swatches',
+      title: kind === 'prints' ? 'Add print textures' : kind === 'decals' ? 'Add decals' : 'Add palette swatches',
       properties: ['openFile', 'multiSelections'],
       filters: [{ name: 'PNG image', extensions: ['png'] }],
     });

@@ -23,11 +23,31 @@ Windows desktop app that procedurally designs new VRoid underwear-bottom texture
 | Waistband straightness | waist follows the leg curve (string styles) ↔ runs straight across |
 | Wrinkles | painted-on wear folds that follow the model's 3D shape (`assets/shape_map.png`, baked by `tools/bake_shape.py`): creases leave the hollows (crack, crotch) and wrap around the cheeks, plus gusset tension lines, sag folds and elastic gathers. Mirrored left/right; the seed picks the style. Never changes the cut |
 | Wrinkle opacity | blends the folds into the main colour → full strength |
+| New wrinkles | rolls only the wrinkle seed (a new fold layout), everything else stays |
 | Trim / Waistband | on/off + thickness; trim never runs along the butt seam |
 | Outer trim (lace) | Scallop, Floral, Picot, Ruffle, Eyelash or Zigzag lace sticking out of the leg openings and/or waist onto the skin; depth, pattern scale, colour |
 | Faux seams | front panel, gusset, rear panel, hip; position + thickness |
 | Print | any texture in `assets/prints` or added with **Add prints…**; recoloured with the garment palette (or tonal shades of the fabric), random scale and offset, tiled straight across (scale snapped so it meets itself at the back seam); seams, trims and wrinkles always sit on top |
+| Decal | a bow, logo or any image in `assets/decals` / **Add decals…**, placed where it makes sense (centre front or back under the waist, the hips, the leg-opening apex, across a cheek; on the bra: gore, band, strap base; on socks: front or side of the band); takes the garment colours or keeps its own |
 | Colors | generated OKLCH palettes and/or your swatches (`assets/swatches`, or **Add swatches…**); accents are picked to stand out from the fabric |
+
+### Brands
+
+Each design is made by one of eight fictional brands (a randomized factor with its own
+lock; pick one to see how that brand would make the *same* design):
+
+| Brand | Character |
+|---|---|
+| Simplicity | default shapes, no prints or outer trims, always a trim and/or waistband |
+| Regency | default shapes, never wrinkled |
+| Allure | narrower crotch and/or cheekier rear, higher leg openings; always lace or a bow |
+| CrossCut | no outer trims; curves sharpened into angular facets |
+| Party Goods | simple like Simplicity, always a print, often wrinkly, loud colours |
+| Regalia | always a thick trim |
+| Signature | never wrinkled; the Signature logo as a print, a decal or looped around the band |
+| Thatcher Co | simple, always the Thatcher print at its native size, muted colours, often wrinkly |
+
+Brand rules also apply to the bra (prints, trims, lace, logo). Brand artwork lives in `assets/brand`.
 
 The panel names the cut (Thong, Tanga, Cheeky, Brazilian Briefs, Hipsters, French Cut, Boyshort, Full Coverage Briefs…, with Low/High Rise, High Cut, Trimmed or Lace-Trim where they apply), measured from the finished shape, and the underwear PNG is exported under that name, e.g. `CheekyHipsters_1a2b3c4d.png`. Prints and swatches you add are kept in the app's data folder (**Open … folder**).
 
@@ -44,12 +64,33 @@ The panel names the cut (Thong, Tanga, Cheeky, Brazilian Briefs, Hipsters, Frenc
 | Lower length | 0 = band only → 100 = camisole down the whole torso (never onto the legs) |
 | Straps | classic, racerback or strapless; width |
 | Trim / band colour / lace / faux seams | neckline & band trim, band and straps in the trim colour, rare lace, underwire and cup seams |
+| Print / Decal | same print and decal library as the underwear (straps stay plain) |
 
 The bra can follow the underwear colors or use its own. **Randomize** makes a new
 underwear and a new bra (use *Keep this underwear* / *Keep this bra* to hold one);
 each has its own export button and is saved as a separate PNG
 (`Underwear_<seed>.png`, `Bra_<seed>.png`). The right viewport shows the nearest of
 your underwear textures together with the nearest of your bra textures.
+
+### Socks tab
+
+Socks and stockings are painted on the leg islands (each leg is one unrolled tube) and
+the feet (`assets/foot_mask.png`, baked from the mesh by `tools/bake_feet.py`).
+
+| Control | Meaning |
+|---|---|
+| Length | ankle → crew → knee-high → over-the-knee → thigh-high |
+| Top edge | straight ↔ curved (higher at the front) |
+| Top band | welt height, accent colour, ribbed |
+| Ribbing / Stripes / Knit pattern | vertical ribs; stripes under the band or all the way down; argyle or polka dots |
+| Sheer | denier (skin shows through; band and toes stay denser) |
+| Contrast toes | toes in the accent colour |
+| Garters | suspender belt on the hips with straps to the stocking tops |
+| Lace top / Print / Decal | lace above the top edge, library prints, bows or logos on the band |
+
+The style is named (e.g. *Ribbed Knee-High Socks*, *Sheer Lace-Top Thigh-Highs*,
+*Gartered Stockings*) and exported as its own PNG. The right viewport adds the nearest
+of the sock textures in `assets/sock_references`.
 
 Each slider has a lock: locked values are kept when you randomize.
 The export dialog reopens in the folder you last exported to.

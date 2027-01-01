@@ -133,7 +133,10 @@ export function drawPrint(ctx, pr, pp, colors, CX, TEX, HW) {
   const span = 2 * HW;                          // seam to seam, around the body
   const k = Math.max(1, Math.round(span / (pr.w * s)));
   s = span / (k * pr.w);
-  const m = new DOMMatrix().translate(CX - HW + pp.ox * pr.w * s, pp.oy * pr.h * s).scale(s);
+  // fixed-size prints (Thatcher) keep one print pixel per texel, whole-pixel offsets
+  if (pp.fixed) s = 1;
+  const ox = pp.fixed ? Math.round(pp.ox * 64) : pp.ox * pr.w * s, oy = pp.fixed ? Math.round(pp.oy * 64) : pp.oy * pr.h * s;
+  const m = new DOMMatrix().translate(CX - HW + ox, oy).scale(s);
   pr.layers.forEach((layer, i) => {
     lctx.setTransform(1, 0, 0, 1, 0, 0);
     lctx.globalCompositeOperation = 'source-over';
@@ -141,6 +144,7 @@ export function drawPrint(ctx, pr, pp, colors, CX, TEX, HW) {
     const pat = lctx.createPattern(layer, 'repeat');
     pat.setTransform(m);
     lctx.fillStyle = pat;
+    lctx.imageSmoothingEnabled = !pp.fixed;
     lctx.fillRect(0, 0, TEX, TEX);
     lctx.globalCompositeOperation = 'source-in';
     lctx.fillStyle = css(tones[Math.min(i, tones.length - 1)]);

@@ -28,8 +28,13 @@ const braRefs = readdirSync(path.join(root, 'assets/bra_references'))
   .sort()
   .map((file) => ({ file, name: pretty(file).replace(/ Black$/, '').replace('TShirt', 'T-Shirt') }));
 writeFileSync(path.join(root, 'app/dist/bra_references.json'), JSON.stringify(braRefs, null, 1));
+const sockRefs = readdirSync(path.join(root, 'assets/sock_references'))
+  .filter((f) => f.toLowerCase().endsWith('.png'))
+  .sort()
+  .map((file) => ({ file, name: pretty(file).replace(/ S$/, ' (2-tone)') }));
+writeFileSync(path.join(root, 'app/dist/sock_references.json'), JSON.stringify(sockRefs, null, 1));
 
-for (const kind of ['prints', 'swatches']) {
+for (const kind of ['prints', 'swatches', 'decals']) {
   const list = readdirSync(path.join(root, 'assets', kind))
     .filter((f) => f.toLowerCase().endsWith('.png'))
     .sort()
